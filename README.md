@@ -12,7 +12,8 @@
 ## 啟動
 ```bash
 docker compose up -d --build
-# API: http://localhost:8080   OpenAPI: http://localhost:8080/openapi/v1.json
+# 畫面原型（假資料）: http://localhost:8080
+# API 測試頁（Scalar）: http://localhost:8080/scalar   OpenAPI: http://localhost:8080/openapi/v1.json
 ```
 用 VS Code 打開 `src/SplitBill.Api/SplitBill.Api.http` 就能直接送請求（需要 REST Client 或 C# Dev Kit）。
 

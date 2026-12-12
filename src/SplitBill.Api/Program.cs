@@ -1,4 +1,5 @@
 using Npgsql;
+using Scalar.AspNetCore;
 using SplitBill.Api.Balances;
 using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
@@ -16,7 +17,12 @@ var app = builder.Build();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapScalarApiReference(); // API 測試頁：/scalar
 }
+
+// 使用者介面（wwwroot）：目前是假資料的畫面原型，之後再接 API
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 app.MapGroupEndpoints();
 app.MapExpenseEndpoints();
