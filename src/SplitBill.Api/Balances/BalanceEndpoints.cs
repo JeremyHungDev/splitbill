@@ -1,0 +1,85 @@
+using Dapper;
+using Npgsql;
+
+namespace SplitBill.Api.Balances;
+
+public static class BalanceEndpoints
+{
+    public static IEndpointRouteBuilder MapBalanceEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/groups/{groupId:guid}/balances", GetBalances)
+            .WithTags("Balances")
+            .WithName("GetGroupBalances");
+        return app;
+    }
+
+    private static async Task<IResult> GetBalances(Guid groupId, NpgsqlDataSource db)
+    {
+        await using var conn = await db.OpenConnectionAsync();
+
+        var currency = await conn.QuerySingleOrDefaultAsync<string>(
+            "SELECT currency FROM groups WHERE id = @groupId", new { groupId });
+        if (currency is null)
+            return Results.Problem(statusCode: 404, title: "找不到群組");
+
+        // 付出、分攤、筆數在同一條 SQL 算完：同一個 statement 看到的是同一份快照，
+        // 不會出現「算付出時有這筆、算分攤時沒有」的不一致。已軟刪除的費用不算。
+        var rows = (await conn.QueryAsync<BalanceRow>(
+            """
+            WITH live AS (
+                SELECT id, payer_id, amount
+                FROM expenses
+                WHERE group_id = @groupId AND deleted_at IS NULL
+            ),
+            paid AS (
+                SELECT payer_id AS member_id, SUM(amount) AS paid
+                FROM live GROUP BY payer_id
+            ),
+            owed AS (
+                SELECT s.member_id, SUM(s.share) AS owed
+                FROM expense_splits s JOIN live ON live.id = s.expense_id
+                GROUP BY s.member_id
+            ),
+            totals AS (
+                SELECT COUNT(*)::int AS expense_count, COALESCE(SUM(amount), 0)::bigint AS total_amount FROM live
+            )
+            SELECT m.id                          AS MemberId,
+                   m.display_name                AS DisplayName,
+                   COALESCE(p.paid, 0)::bigint   AS Paid,
+                   COALESCE(o.owed, 0)::bigint   AS Owed,
+                   t.expense_count               AS ExpenseCount,
+                   t.total_amount                AS TotalAmount
+            FROM group_members m
+            CROSS JOIN totals t
+            LEFT JOIN paid p ON p.member_id = m.id
+            LEFT JOIN owed o ON o.member_id = m.id
+            WHERE m.group_id = @groupId
+            ORDER BY m.sort_order
+            """,
+            new { groupId })).ToList();
+
+        var members = rows
+            .Select(r => new MemberBalanceResponse(r.MemberId, r.DisplayName, r.Paid, r.Owed, r.Paid - r.Owed))
+            .ToList();
+
+        // 不變量：群組內淨額總和必須為 0（每筆費用 SUM(share) = amount 的直接結果）
+        var netSum = members.Sum(m => m.Net);
+        if (netSum != 0)
+            throw new InvalidOperationException($"群組 {groupId} 淨額總和為 {netSum}，不是 0：資料不一致");
+
+        var names = members.ToDictionary(m => m.MemberId, m => m.DisplayName);
+        var settlements = SettleUp.Compute(members.Select(m => (m.MemberId, m.Net)).ToList())
+            .Select(t => new SettlementResponse(t.From, names[t.From], t.To, names[t.To], t.Amount))
+            .ToList();
+
+        return Results.Ok(new GroupBalanceResponse(
+            groupId,
+            currency.Trim(),
+            rows.FirstOrDefault()?.ExpenseCount ?? 0,
+            rows.FirstOrDefault()?.TotalAmount ?? 0,
+            members,
+            settlements));
+    }
+
+    private sealed record BalanceRow(Guid MemberId, string DisplayName, long Paid, long Owed, int ExpenseCount, long TotalAmount);
+}
