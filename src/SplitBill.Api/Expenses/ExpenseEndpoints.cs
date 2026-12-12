@@ -14,6 +14,9 @@ public static class ExpenseEndpoints
     private const int SchemaVersion = 1;
     private const string ReplayHeader = "Idempotent-Replayed";
 
+    // 沒傳 occurredTz 時的預設值。之後改成自動偵測使用者時區（見 TODO.md）
+    private const string DefaultOccurredTz = "Asia/Taipei";
+
     public static IEndpointRouteBuilder MapExpenseEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/groups/{groupId:guid}/expenses", CreateExpense)
@@ -107,7 +110,7 @@ public static class ExpenseEndpoints
             Currency: currency.Trim(),
             Version: 1,
             OccurredAt: occurredAtInput ?? receivedAt,
-            OccurredTz: occurredTz ?? "UTC",
+            OccurredTz: occurredTz ?? DefaultOccurredTz,
             ReceivedAt: receivedAt,
             Splits: shares
                 .Select(s => new ExpenseSplitResponse(s.MemberId, members.First(m => m.Id == s.MemberId).DisplayName, s.Share))

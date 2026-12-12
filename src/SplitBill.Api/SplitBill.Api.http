@@ -86,6 +86,7 @@ Content-Type: application/json
 }
 
 ### 付款人沒參與：小明付 1001，只有小華、阿美分（餘數 1 給兩人中 member_id 較小者）
+# 沒給 occurredAt / occurredTz → occurredAt = 收到時間，occurredTz 預設 Asia/Taipei
 POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
 Content-Type: application/json
 
@@ -115,6 +116,33 @@ Content-Type: application/json
   "occurredAt": "2026-12-12T21:00:00+08:00",
   "occurredTz": "Asia/Taipei"
 }
+
+### ===== 餘額（M1 part 3）=====
+
+### 群組餘額 + 結算清單（200）
+# 上面三筆成功的費用（900、1001、1000）跑完後，預期：
+#   小明 paid 1901 / owed 633  / net +1268
+#   小華、阿美 net 一個 -1134 一個 -134，或 -1133 / -135（看 1001 那筆的餘數給了誰，取決於 member_id 大小）
+#   淨額總和 0；結算清單：小華 → 小明、阿美 → 小明
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/balances
+Accept: application/json
+
+### 沒有任何費用的群組：每人都是 0，結算清單是空的
+# @name emptyGroup
+POST {{host}}/groups
+Content-Type: application/json
+
+{
+  "name": "還沒記帳的群組",
+  "members": ["甲", "乙"]
+}
+
+###
+GET {{host}}/groups/{{emptyGroup.response.body.$.id}}/balances
+Accept: application/json
+
+### 不存在的群組（404）
+GET {{host}}/groups/00000000-0000-0000-0000-000000000000/balances
 
 ### OpenAPI 文件
 GET {{host}}/openapi/v1.json
