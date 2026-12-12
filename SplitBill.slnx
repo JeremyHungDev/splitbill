@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SplitBill.Api/SplitBill.Api.csproj" />
+  </Folder>
+</Solution>
