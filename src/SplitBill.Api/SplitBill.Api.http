@@ -28,5 +28,93 @@ Content-Type: application/json
 ### 不存在的群組（404）
 GET {{host}}/groups/00000000-0000-0000-0000-000000000000
 
+### ===== 費用（M1 part 2）=====
+# 以下都用上面 createGroup 建出的群組；members[0..2] = 小明、小華、阿美
+# 每次執行都會產生新的 opId（{{$guid}}），重送 / 衝突兩支會沿用 createExpense 的 opId
+
+### 新增費用：小明付 900，三人平分（201）
+# @name createExpense
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 900,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[0].id}}",
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[2].id}}"
+  ],
+  "occurredAt": "2026-12-12T19:30:00+08:00",
+  "occurredTz": "Asia/Taipei"
+}
+
+### 用同一個 opId 重送相同內容：回第一次的結果（201 + Idempotent-Replayed: true）
+# 參與者順序故意打亂，仍視為同內容
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{createExpense.response.body.$.opId}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 900,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[2].id}}",
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[0].id}}"
+  ],
+  "occurredAt": "2026-12-12T19:30:00+08:00",
+  "occurredTz": "Asia/Taipei"
+}
+
+### 同一個 opId 但內容不同（金額改成 1000）：409
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{createExpense.response.body.$.opId}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 1000,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[0].id}}",
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[2].id}}"
+  ],
+  "occurredAt": "2026-12-12T19:30:00+08:00",
+  "occurredTz": "Asia/Taipei"
+}
+
+### 付款人沒參與：小明付 1001，只有小華、阿美分（餘數 1 給兩人中 member_id 較小者）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 1001,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[2].id}}"
+  ]
+}
+
+### 除不盡：阿美付 1000，三人平分 → 333 / 333 / 334，餘數 1 給付款人阿美
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[2].id}}",
+  "amount": 1000,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[0].id}}",
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[2].id}}"
+  ],
+  "occurredAt": "2026-12-12T21:00:00+08:00",
+  "occurredTz": "Asia/Taipei"
+}
+
 ### OpenAPI 文件
 GET {{host}}/openapi/v1.json

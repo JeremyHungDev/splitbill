@@ -1,4 +1,5 @@
 using Npgsql;
+using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -17,5 +18,6 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapGroupEndpoints();
+app.MapExpenseEndpoints();
 
 app.Run();
