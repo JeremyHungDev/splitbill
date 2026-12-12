@@ -1,0 +1,24 @@
+{
+  "mode": "capacity",
+  "baseUrl": "http://api:8080",
+  "failedRate": 0,
+  "checksRate": 1,
+  "create": null,
+  "replay": null,
+  "balance_normal": {
+    "requests": 154263,
+    "rps": 5142.1,
+    "p50": 5.79,
+    "p95": 10,
+    "p99": 13.19,
+    "max": 42.35
+  },
+  "balance_heavy": {
+    "requests": 32547,
+    "rps": 1084.9,
+    "p50": 26.04,
+    "p95": 59.07,
+    "p99": 81.3,
+    "max": 184.56
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "mode": "mixed",
+  "baseUrl": "http://api:8080",
+  "failedRate": 0,
+  "checksRate": 1,
+  "create": {
+    "requests": 2830,
+    "rps": 47.2,
+    "p50": 3.19,
+    "p95": 4.29,
+    "p99": 5.11,
+    "max": 10.82
+  },
+  "replay": {
+    "requests": 171,
+    "rps": 2.8,
+    "p50": 0.5,
+    "p95": 0.79,
+    "p99": 1.05,
+    "max": 1.33
+  },
+  "balance_normal": {
+    "requests": 6001,
+    "rps": 100,
+    "p50": 1.88,
+    "p95": 2.53,
+    "p99": 3.14,
+    "max": 12.03
+  },
+  "balance_heavy": {
+    "requests": 601,
+    "rps": 10,
+    "p50": 49.61,
+    "p95": 54.4,
+    "p99": 58.92,
+    "max": 72.4
+  }
+}

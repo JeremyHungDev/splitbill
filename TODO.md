@@ -18,6 +18,11 @@
 - [ ] 把 `mock-api.js` 換成呼叫真正 API 的版本（函式簽章已對齊，畫面不用改）。
 - [ ] 記錄還款（settle up 的轉帳）：後端還沒有對應的 op，目前按鈕是停用的。
 
+## 效能（數字見 docs/M1.md）
+- [x] 大群組餘額：已在 compose 套用 `random_page_cost = 1.1`（大群組吞吐量約 6.3 倍，數字見 docs/M1.md）。還不夠時再考慮 `expense_splits.group_id` + 索引，最後才是預先計算餘額。
+- [ ] 正式環境的 PostgreSQL 也要設 `random_page_cost`（並確認是 SSD）。
+- [ ] 壓測改在另一台機器跑 k6，避免和 API / DB 搶 CPU。
+
 ## 其他
 - [ ] 刪除 / 編輯費用的 API（`deleted_at`、`version` 欄位已預留）。fake data 目前直接設 `deleted_at`，沒有對應的 op。
 - [ ] JSON 格式錯誤時，Development 環境回 `text/plain` 加 stack trace；改成一律回 `application/problem+json`。

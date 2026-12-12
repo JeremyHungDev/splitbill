@@ -8,6 +8,9 @@
 - API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）
 - API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 淨額，加上結算清單；淨額總和必為 0）
 - 假資料：`db/seed/seed.sql`（預設 1000 組），不變量檢查：`db/seed/verify.sql`
+- 壓測：`loadtest/`（k6，用 Docker image 執行）
+
+M1 的設計決策、壓測數字、待決事項：見 [`docs/M1.md`](docs/M1.md)。
 
 ## 啟動
 ```bash

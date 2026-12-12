@@ -1,0 +1,38 @@
+{
+  "mode": "capacity",
+  "baseUrl": "http://api:8080",
+  "failedRate": 0,
+  "checksRate": 1,
+  "create": {
+    "requests": 93830,
+    "rps": 3127.7,
+    "p50": 9.54,
+    "p95": 15.37,
+    "p99": 20.43,
+    "max": 70.73
+  },
+  "replay": {
+    "requests": 4866,
+    "rps": 162.2,
+    "p50": 1.45,
+    "p95": 3.23,
+    "p99": 4.66,
+    "max": 17.91
+  },
+  "balance_normal": {
+    "requests": 147257,
+    "rps": 4908.6,
+    "p50": 5.83,
+    "p95": 11.16,
+    "p99": 15.79,
+    "max": 186.81
+  },
+  "balance_heavy": {
+    "requests": 5148,
+    "rps": 171.6,
+    "p50": 200.25,
+    "p95": 304.84,
+    "p99": 351.93,
+    "max": 462.35
+  }
+}

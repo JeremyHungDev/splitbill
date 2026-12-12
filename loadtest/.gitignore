@@ -1,0 +1,3 @@
+# 依資料庫內容產生的檔案（UUID 每次灌假資料都不同）
+k6/groups.json
+results/warmup.json
