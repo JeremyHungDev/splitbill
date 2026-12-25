@@ -4,6 +4,7 @@ using Dapper;
 using Microsoft.Extensions.Options;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 using Npgsql;
+using SplitBill.Api.Identity;
 using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Expenses;
@@ -149,7 +150,7 @@ public static class ExpenseEndpoints
         // 用 ASP.NET 自己的 JSON 設定，輸出格式和其他 API 一致（例如中文不跳脫成 \uXXXX）
         var resultJson = JsonSerializer.Serialize(expense, jsonOptions.Value.SerializerOptions);
 
-        if (!await OpLog.TryInsert(conn, tx, opId, groupId, OpType, SchemaVersion, payload, resultJson))
+        if (!await OpLog.TryInsert(conn, tx, opId, groupId, OpType, SchemaVersion, payload, resultJson, http.GetPerson().PersonId))
         {
             // 併發：步驟 3 之後，另一個同 op_id 的請求先寫進去了。
             // ON CONFLICT 會等對方交易結束才回來，所以現在一定讀得到它的結果。

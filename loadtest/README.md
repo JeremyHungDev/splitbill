@@ -9,7 +9,7 @@
 docker compose up -d --build
 docker compose exec -T db psql -U splitbill -d splitbill -v ON_ERROR_STOP=1 < db/seed/seed.sql
 
-# 1. 匯出 seed 群組給 k6（產生 loadtest/k6/groups.json，不進版控）
+# 1. 匯出 seed 群組給 k6，並建立壓測用的身分（產生 loadtest/k6/groups.json、session.json，都不進版控）
 bash loadtest/export-groups.sh
 
 # 2. 執行（Git Bash 要加 MSYS_NO_PATHCONV=1，不然 /scripts 會被改成 Windows 路徑）

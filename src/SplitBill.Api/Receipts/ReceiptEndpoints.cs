@@ -20,7 +20,7 @@ public static class ReceiptEndpoints
 
         receipts.MapPost("/", UploadReceipt)
             .WithName("UploadReceipt")
-            // 目前沒有登入 / cookie，不會有 CSRF 問題；之後加登入時要重新檢查
+            // 身分 cookie 是 SameSite=Lax，別的網站發出的 POST 不會帶上，所以不需要 antiforgery token
             .DisableAntiforgery()
             .WithMetadata(new RequestSizeLimitAttribute(MaxPhotoBytes + 64 * 1024));
         receipts.MapGet("/{receiptId:guid}", GetReceipt).WithName("GetReceipt");

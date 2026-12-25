@@ -25,7 +25,24 @@ async function request(path, options = {}) {
 const get = async (path) => (await request(path)).body;
 const postJson = (path, data) => request(path, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
 
-/** 群組列表，新建的在前（不含成員，只有 memberCount / expenseCount） */
+/** { signedIn, displayName } */
+export const getMe = () => get('/me');
+
+/** 自己的一次性登入連結，{ token, expiresAt } */
+export const createLoginLink = async () => (await request('/me/login-links', { method: 'POST' })).body;
+export const login = (token) => postJson('/login', { token });
+
+/** 邀請連結的內容（還沒加入也能看），{ groupId, groupName, myStatus, members } */
+export const getInvite = (token) => get(`/invites/${token}`);
+/** who：{ memberId } 選現有的名字，或 { displayName } 新成員 */
+export const acceptInvite = async (token, who) => (await postJson(`/invites/${token}/accept`, who)).body;
+
+export const getInviteLink = (groupId) => get(`/groups/${groupId}/invite`);
+export const resetInviteLink = async (groupId) => (await request(`/groups/${groupId}/invite/reset`, { method: 'POST' })).body;
+/** 解除「這個名字是誰」，本人可以用邀請連結重新選 */
+export const releaseMember = (groupId, memberId) => request(`/groups/${groupId}/members/${memberId}/release`, { method: 'POST' });
+
+/** 自己參加的群組，新建的在前（不含成員，只有 memberCount / expenseCount） */
 export const listGroups = ({ q = '', limit = 50 } = {}) => get(`/groups?${new URLSearchParams({ limit, ...(q ? { q } : {}) })}`);
 
 export const getGroup = (groupId) => get(`/groups/${groupId}`);

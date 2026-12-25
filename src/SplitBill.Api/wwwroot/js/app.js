@@ -3,6 +3,7 @@ import { icon } from './icons.js';
 import { $, esc, money, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
+import { renderJoin, renderLogin, renderSignedOut, openLoginLinkDialog, inviteUrl, linkField, bindLinkField } from './identity.js';
 
 const SIDEBAR_GROUPS = 20;
 const DASHBOARD_GROUPS = 12;
@@ -27,6 +28,8 @@ function balanceLabel(net, currency) {
 // #/groups/{id}         群組：費用列表
 // #/groups/{id}/settle  群組：結算
 // #/groups/{id}/members 群組：成員
+// #/join/{token}        邀請連結
+// #/login/{token}       登入連結（換裝置）
 
 // 每次換頁加一。資料回來時如果已經換到別頁，就不要再畫（不然慢的回應會蓋掉新的畫面）
 let visit = 0;
@@ -36,8 +39,10 @@ let justRecorded = null;   // 剛記好的費用：列表畫好後捲到那一�
 async function route() {
   const current = ++visit;
   const isCurrent = () => current === visit;
+  const link = location.hash.match(/^#\/(join|login)\/([\w-]+)$/);
   const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle|\/members)?$/);
   try {
+    if (link) return await (link[1] === 'join' ? renderJoin : renderLogin)(link[2], isCurrent, route);
     const [groups, group] = await Promise.all([api.listGroups({ limit: SIDEBAR_GROUPS }), m && api.getGroup(m[1])]);
     if (!isCurrent()) return;
     openGroup = group;
@@ -49,9 +54,10 @@ async function route() {
   } catch (err) {
     if (!(err instanceof api.ApiError)) throw err;
     if (!isCurrent()) return;
+    if (err.status === 401) return renderSignedOut();
     $('#aside').innerHTML = '';
     $('#main').innerHTML = err.status === 404
-      ? '<div class="empty"><h2>找不到這個群組</h2><p><a href="#/">回到總覽</a></p></div>'
+      ? '<div class="empty"><h2>找不到這個群組</h2><p class="muted">群組不存在，或你不是它的成員。</p><p><a href="#/">回到總覽</a></p></div>'
       : `<div class="empty"><h2>載入失敗</h2><p class="muted">${esc(err.message)}</p><button class="btn btn-secondary btn-icon" data-action="reload" data-tip="重新載入" aria-label="重新載入">${icon('retry')}</button></div>`;
   }
 }
@@ -95,7 +101,11 @@ function renderDashboard() {
     <section class="panel">
       <h3>記一筆費用</h3>
       <p class="muted">進入群組後按「新增費用」。拍收據會自動帶入金額、店名和時間，也可以自己填。</p>
-      <p class="muted">API 文件與測試：<a href="/scalar">/scalar</a></p>
+    </section>
+    <section class="panel">
+      <h3>在其他裝置使用</h3>
+      <p class="muted">產生登入連結，在手機或另一台電腦打開，就能看到一樣的群組。換手機前也請先這樣做。</p>
+      <div class="panel-actions"><button class="btn btn-secondary btn-icon tip-end" data-action="login-link" data-tip="產生登入連結" aria-label="產生登入連結">${icon('devices')}</button></div>
     </section>
   `;
   let timer;
@@ -360,16 +370,27 @@ function repaidLabel(m, currency) {
 // ---------- 群組：成員 ----------
 
 async function renderMembers(group, isCurrent) {
-  const balances = await api.getBalances(group.id);
+  const [balances, invite] = await Promise.all([api.getBalances(group.id), api.getInviteLink(group.id)]);
   if (!isCurrent()) return;
   document.title = `成員 · ${group.name} · SplitBill`;
   const active = balances.members.filter((m) => !m.leftAt);
   const left = balances.members.filter((m) => m.leftAt);
+  const info = new Map(group.members.map((m) => [m.id, m]));
+  const iAmOwner = info.get(group.myMemberId).isOwner;
+  const tags = (id) => [id === group.myMemberId && '你', info.get(id).isOwner && '建立者', !info.get(id).hasJoined && '還沒加入']
+    .filter(Boolean).map((t) => `<span class="tag">${t}</span>`).join('');
 
   $('#main').innerHTML = `
     ${groupHead(group, 'members')}
+    <section class="invite">
+      <h3>邀請朋友</h3>
+      <p class="muted small">把連結傳給朋友，打開後選自己的名字就能加入。拿到連結的人都能加入這個群組。</p>
+      ${linkField(inviteUrl(invite.token), '邀請連結')}
+      ${iAmOwner ? `<p class="small invite-reset"><button type="button" class="link-btn" id="reset-invite">重設連結</button><span class="muted">舊的連結會失效，已經加入的人不受影響</span></p>` : ''}
+      <p class="field-error" id="invite-error" role="alert"></p>
+    </section>
     <form class="add-member" id="add-member">
-      <input name="displayName" maxlength="50" placeholder="新成員名稱" aria-label="新成員名稱" autocomplete="off" required>
+      <input name="displayName" maxlength="50" placeholder="先把名字加進來（本人可以之後再加入）" aria-label="新成員名稱" autocomplete="off" required>
       <button type="submit" class="btn btn-primary btn-icon tip-end" data-tip="新增成員" aria-label="新增成員">${icon('user-plus')}</button>
       <p class="field-error" role="alert"></p>
     </form>
@@ -377,8 +398,11 @@ async function renderMembers(group, isCurrent) {
       ${active.map((m) => `
         <li>
           ${avatar(m.displayName)}
-          <div><div class="name">${esc(m.displayName)}</div><div class="small">${balanceLabel(m.net, balances.currency)}</div></div>
-          <button class="icon-btn tip-end" data-leave="${m.memberId}" data-tip="離開群組" aria-label="${esc(m.displayName)} 離開群組">${icon('user-minus')}</button>
+          <div><div class="name">${esc(m.displayName)}${tags(m.memberId)}</div><div class="small">${balanceLabel(m.net, balances.currency)}</div></div>
+          <span class="member-actions">
+            ${iAmOwner && info.get(m.memberId).hasJoined && m.memberId !== group.myMemberId ? `<button class="icon-btn tip-end" data-release="${m.memberId}" data-tip="解除身分" aria-label="解除 ${esc(m.displayName)} 的身分">${icon('user-x')}</button>` : ''}
+            ${iAmOwner || m.memberId === group.myMemberId ? `<button class="icon-btn tip-end" data-leave="${m.memberId}" data-tip="離開群組" aria-label="${esc(m.displayName)} 離開群組">${icon('user-minus')}</button>` : ''}
+          </span>
         </li>`).join('')}
     </ul>
     ${left.length ? `
@@ -401,8 +425,24 @@ async function renderMembers(group, isCurrent) {
       <h3>成員變動</h3>
       <p class="muted small">新成員只分攤加入之後的費用，之前的帳不變。</p>
       <p class="muted small">結清後才能離開。離開的人不會出現在新費用裡，但舊的帳會保留；之後可以重新加入。</p>
+      <p class="muted small">只有建立群組的人能移除別人、重設連結、解除身分。</p>
     </section>
   `;
+
+  bindLinkField($('.invite'));
+  $('#reset-invite')?.addEventListener('click', async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await api.resetInviteLink(group.id);
+      await route();
+    } catch (err) {
+      if (!(err instanceof api.ApiError)) throw err;
+      $('#invite-error').textContent = err.message;
+    }
+  });
+  for (const button of document.querySelectorAll('[data-release]')) {
+    button.addEventListener('click', () => confirmRelease(group, info.get(button.dataset.release)));
+  }
 
   const addForm = $('#add-member');
   addForm.addEventListener('submit', async (ev) => {
@@ -439,13 +479,36 @@ async function renderMembers(group, isCurrent) {
   }
 }
 
+function confirmRelease(group, member) {
+  openDialog(`
+    <form method="dialog" class="form">
+      <header class="dialog-head"><h2>解除 ${esc(member.displayName)} 的身分</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
+      <p>選錯名字，或換了手機、原本的裝置不在手邊時使用。解除後請對方再打開一次邀請連結，重新選「${esc(member.displayName)}」。帳不會變。</p>
+      <p class="muted small">在重新選好之前，對方原本的裝置會看不到這個群組。</p>
+      <p class="field-error" data-error="_form" role="alert"></p>
+      <footer class="dialog-foot">
+        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" data-tip="取消" aria-label="取消">${icon('x')}</button>
+        <button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="確定解除" aria-label="確定解除">${icon('user-x')}</button>
+      </footer>
+    </form>`,
+    async () => {
+      await api.releaseMember(group.id, member.id);
+      route();
+    });
+}
+
 function confirmLeave(group, member, currency) {
   const settled = member.net === 0;
+  const isMe = member.memberId === group.myMemberId;
+  const { isOwner, hasJoined } = group.members.find((m) => m.id === member.memberId);
+  const effect = isMe
+    ? `離開後你就看不到這個群組了，之前的帳會保留。之後可以請群組裡的人讓你重新加入。${isOwner ? '建立者會換成最早加入的人。' : ''}`
+    : `離開後不會再出現在新費用裡，之前的帳會保留。之後可以重新加入。${hasJoined ? '對方會看不到這個群組，邀請連結也會一起重設。' : ''}`;
   openDialog(`
     <form method="dialog" class="form">
       <header class="dialog-head"><h2>${esc(member.displayName)} 離開群組</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
       ${settled
-        ? '<p>離開後不會再出現在新費用裡，之前的帳會保留。之後可以重新加入。</p>'
+        ? `<p>${effect}</p>`
         : `<p>${esc(member.displayName)} 還${balanceLabel(member.net, currency)}，結清後才能離開。<a href="#/groups/${group.id}/settle">到結算頁記錄還款</a></p>`}
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
@@ -455,14 +518,16 @@ function confirmLeave(group, member, currency) {
     </form>`,
     async () => {
       await api.leaveGroup(group.id, member.memberId);
-      route();
+      if (isMe) location.hash = '#/';
+      else route();
     });
   $('p a', dialog)?.addEventListener('click', () => dialog.close());
 }
 
 // ---------- 建立群組 ----------
 
-function openNewGroup() {
+async function openNewGroup() {
+  const me = await api.getMe().catch(() => ({}));   // 只是用來預先填名字，拿不到就留空
   const memberRow = (value = '') => `
     <div class="member-row">
       <input name="member" maxlength="50" placeholder="成員名稱" value="${esc(value)}" aria-label="成員名稱">
@@ -483,8 +548,11 @@ function openNewGroup() {
         <span class="field-error" data-error="currency"></span>
       </label>
       <fieldset>
-        <legend>成員</legend>
-        <div class="members" id="member-list">${memberRow()}${memberRow()}${memberRow()}</div>
+        <legend>成員（第一位是你）</legend>
+        <div class="members" id="member-list">
+          <div class="member-row"><input name="member" maxlength="50" placeholder="你的名字" value="${esc(me.displayName ?? '')}" aria-label="你的名字" required></div>
+          ${memberRow()}${memberRow()}
+        </div>
         <div><button type="button" class="icon-btn icon-btn-sm tip-start" data-action="add-member" data-tip="再加一位成員" aria-label="再加一位成員">${icon('user-plus')}</button></div>
         <span class="field-error" data-error="members"></span>
       </fieldset>
@@ -507,8 +575,7 @@ function openNewGroup() {
       $('#member-list', dialog).insertAdjacentHTML('beforeend', memberRow());
       $('#member-list .member-row:last-child input', dialog).focus();
     } else if (action === 'remove-member') {
-      const rows = dialog.querySelectorAll('.member-row');
-      if (rows.length > 1) ev.target.closest('.member-row').remove();
+      ev.target.closest('.member-row').remove();
     }
   };
 }
@@ -532,6 +599,7 @@ document.addEventListener('click', (ev) => {
   if (!btn || dialog.contains(btn)) return;
   if (btn.dataset.action === 'new-group') openNewGroup();
   if (btn.dataset.action === 'new-expense') openNewExpense();
+  if (btn.dataset.action === 'login-link') openLoginLinkDialog();
   if (btn.dataset.action === 'reload') route();
 });
 

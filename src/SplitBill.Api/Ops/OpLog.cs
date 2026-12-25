@@ -27,15 +27,15 @@ public static class OpLog
 
     /// <summary>寫入一筆 201 的 op。回傳 false：同 op_id 的另一個請求先寫進去了（ON CONFLICT 會等對方交易結束才回來）。</summary>
     public static async Task<bool> TryInsert(NpgsqlConnection conn, NpgsqlTransaction tx,
-        Guid opId, Guid groupId, string opType, int schemaVersion, string payload, string resultJson) =>
+        Guid opId, Guid groupId, string opType, int schemaVersion, string payload, string resultJson, Guid personId) =>
         await conn.ExecuteScalarAsync<long?>(
             """
-            INSERT INTO ops (op_id, group_id, op_type, schema_version, payload, payload_hash, result_status, result)
-            VALUES (@opId, @groupId, @opType, @schemaVersion, CAST(@payload AS jsonb), @payloadHash, 201, CAST(@resultJson AS json))
+            INSERT INTO ops (op_id, group_id, op_type, schema_version, payload, payload_hash, result_status, result, person_id)
+            VALUES (@opId, @groupId, @opType, @schemaVersion, CAST(@payload AS jsonb), @payloadHash, 201, CAST(@resultJson AS json), @personId)
             ON CONFLICT (op_id) DO NOTHING
             RETURNING seq
             """,
-            new { opId, groupId, opType, schemaVersion, payload, payloadHash = Hash(payload), resultJson }, tx) is not null;
+            new { opId, groupId, opType, schemaVersion, payload, payloadHash = Hash(payload), resultJson, personId }, tx) is not null;
 
     public static IResult ReplayOrConflict(Entry existing, string payloadHash, HttpContext http)
     {

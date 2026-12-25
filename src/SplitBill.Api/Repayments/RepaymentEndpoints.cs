@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dapper;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using SplitBill.Api.Identity;
 using SplitBill.Api.Ops;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
@@ -73,7 +74,7 @@ public static class RepaymentEndpoints
             amount, currency.Trim(), OpLog.TruncateToMicroseconds(DateTimeOffset.UtcNow));
         var resultJson = JsonSerializer.Serialize(repayment, jsonOptions.Value.SerializerOptions);
 
-        if (!await OpLog.TryInsert(conn, tx, opId, groupId, OpType, SchemaVersion, payload, resultJson))
+        if (!await OpLog.TryInsert(conn, tx, opId, groupId, OpType, SchemaVersion, payload, resultJson, http.GetPerson().PersonId))
         {
             await tx.RollbackAsync();
             var winner = await OpLog.FindOp(conn, opId) ?? throw new InvalidOperationException("op 衝突後卻讀不到既有紀錄");
