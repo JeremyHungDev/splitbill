@@ -18,13 +18,17 @@ function goTo(hash, route) {
 
 // ---------- 連結欄位（複製 / 分享） ----------
 
-export const linkField = (url, label) => `
+/** 唯讀的一段文字加上複製按鈕（不能分享，例如金鑰） */
+export const copyField = (value, label, copyTip = '複製', extra = '') => `
   <div class="link-field">
-    <input readonly value="${esc(url)}" aria-label="${label}">
-    <button type="button" class="btn btn-secondary btn-icon" data-copy data-tip="複製連結" aria-label="複製連結">${icon('copy')}</button>
-    ${navigator.share ? `<button type="button" class="btn btn-secondary btn-icon tip-end" data-share-link data-tip="分享" aria-label="分享">${icon('share')}</button>` : ''}
+    <input readonly value="${esc(value)}" aria-label="${label}">
+    <button type="button" class="btn btn-secondary btn-icon ${extra ? '' : 'tip-end'}" data-copy data-tip="${copyTip}" aria-label="${copyTip}">${icon('copy')}</button>
+    ${extra}
     <span class="small status-text" role="status"></span>
-  </div>
+  </div>`;
+
+export const linkField = (url, label) => `
+  ${copyField(url, label, '複製連結', navigator.share ? `<button type="button" class="btn btn-secondary btn-icon tip-end" data-share-link data-tip="分享" aria-label="分享">${icon('share')}</button>` : '')}
   ${onlyThisComputer ? `<p class="small warn-text">你現在用 ${esc(location.hostname)} 開啟，這個連結只有這台電腦打得開。要在其他裝置打開，請改用這台電腦的網路位址登入，再從那裡複製。</p>` : ''}`;
 
 export function bindLinkField(root) {

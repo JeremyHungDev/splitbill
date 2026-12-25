@@ -4,6 +4,7 @@ using SplitBill.Api.Balances;
 using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
 using SplitBill.Api.Identity;
+using SplitBill.Api.Inbox;
 using SplitBill.Api.Receipts;
 using SplitBill.Api.Repayments;
 
@@ -55,6 +56,7 @@ app.MapBalanceEndpoints();
 app.MapRepaymentEndpoints();
 app.MapRepaymentChangeEndpoints();
 app.MapReceiptEndpoints();
+app.MapInboxEndpoints();
 
 app.Run();
 return 0;

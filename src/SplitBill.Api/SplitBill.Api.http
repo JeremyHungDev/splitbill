@@ -246,6 +246,31 @@ Content-Type: application/json
 
 { "opId": "{{$guid}}", "version": {{deleted.response.body.$.version}} }
 
+### ===== 待確認（手機送進來的付款）=====
+
+### 新增手機，取得金鑰（token 只有這一次拿得到）
+# @name phone
+POST {{host}}/me/phone-keys
+Content-Type: application/json
+
+{ "name": "測試手機" }
+
+### 手機送通知（純文字；回 added / duplicate / ignored）
+POST {{host}}/inbox
+Authorization: Bearer {{phone.response.body.$.token}}
+Content-Type: text/plain
+
+LINE錢包
+付款完成
+商店：測試商店
+金額：NT$ 100
+
+### 自己的待確認。記帳時在新增費用帶 "inboxItemId"；不用分帳用 POST /me/inbox/{id}/skip
+GET {{host}}/me/inbox
+
+### 刪除手機，金鑰立即失效
+DELETE {{host}}/me/phone-keys/{{phone.response.body.$.id}}
+
 ### ===== 收據 / 電子發票 =====
 
 ### 上傳收據照片（multipart，欄位名稱 photo）：201；同一張再傳一次回 200 和同一筆
