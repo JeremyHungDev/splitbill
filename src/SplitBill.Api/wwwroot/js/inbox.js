@@ -25,7 +25,7 @@ export const inboxHtml = (items) => items.length === 0 ? '' : `
         </div>
         <span class="amount">${item.amount ? money(item.amount, INBOX_CURRENCY) : '<span class="muted small">沒有金額</span>'}</span>
         <span class="row-actions">
-          <button type="button" class="icon-btn" data-record data-tip="記到群組" aria-label="記到群組：${esc(inboxLabel(item))}">${icon('receipt-plus')}</button>
+          <button type="button" class="icon-btn" data-record data-tip="記到群組" aria-label="記到群組：${esc(inboxLabel(item))}">${icon('plus')}</button>
           <button type="button" class="icon-btn tip-end" data-skip data-tip="不用分帳" aria-label="不用分帳：${esc(inboxLabel(item))}">${icon('x')}</button>
         </span>
       </li>`).join('')}

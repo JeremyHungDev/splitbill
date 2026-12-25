@@ -105,7 +105,7 @@ function renderDashboard() {
   $('#aside').innerHTML = `
     <section class="panel">
       <h3>記一筆費用</h3>
-      <p class="muted">進入群組後按「新增費用」。拍收據會自動帶入金額、店名和時間，也可以自己填。</p>
+      <p class="muted">進入群組後按 <span class="ico-inline" role="img" aria-label="加號">${icon('plus')}</span> 新增費用。拍收據會自動帶入金額、店名和時間，也可以自己填。</p>
     </section>
     <section class="panel">
       <h3>手機自動輸入</h3>
@@ -258,7 +258,7 @@ async function renderGroup(group, isCurrent) {
     ${expenses.length === 0 ? `
       <div class="empty">
         <h2>還沒有任何費用</h2>
-        <p class="muted">按「新增費用」記下第一筆，可以直接拍收據。</p>
+        <p class="muted">按 <span class="ico-inline" role="img" aria-label="加號">${icon('plus')}</span> 記下第一筆，可以直接拍收據。</p>
       </div>` : ''}
     <div id="expense-list"></div>
     <div class="load-more" hidden><button class="btn btn-secondary btn-icon" data-tip="載入更早的費用" aria-label="載入更早的費用">${icon('chevron-down')}</button><p class="field-error"></p></div>
@@ -346,8 +346,7 @@ function groupHead(group, tab) {
         </div>
       </div>
       <div class="actions">
-        <button class="btn btn-orange btn-icon" data-action="new-expense" data-tip="新增費用" aria-label="新增費用">${icon('receipt-plus')}</button>
-        <a class="btn btn-primary btn-icon tip-end" href="#/groups/${group.id}/settle" data-tip="結算" aria-label="結算">${icon('settle')}</a>
+        <button class="btn btn-orange btn-icon btn-add tip-end" data-action="new-expense" data-tip="新增費用" aria-label="新增費用">${icon('plus')}</button>
       </div>
     </div>
     <div class="tabs" role="tablist">
