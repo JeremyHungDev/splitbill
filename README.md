@@ -23,7 +23,6 @@ M1 的設計決策、壓測數字、待決事項：見 [`docs/M1.md`](docs/M1.md
 ```bash
 docker compose up -d --build
 # 使用者介面: http://localhost:8090（進入群組 → 新增費用，可以拍收據自動帶入）
-# API 測試頁（Scalar）: http://localhost:8090/scalar   OpenAPI: http://localhost:8090/openapi/v1.json
 ```
 用 VS Code 打開 `src/SplitBill.Api/SplitBill.Api.http` 就能直接送請求（REST Client 會記住登入的 cookie）。
 
@@ -37,7 +36,7 @@ docker compose exec api dotnet SplitBill.Api.dll login-link
 - 換手機或多一台裝置：在原本的裝置到「總覽」產生登入連結。原本的裝置不在手邊時，請建立者在「成員」分頁解除身分，再用邀請連結重新選名字。
 - 建立者離開時，由最早加入的成員接手。
 - 連結裡的網址用 `PUBLIC_URL` 設定，寫在 `.env`（不進版控），例如 `PUBLIC_URL=http://192.168.1.10:8090`。`localhost` 和網路位址對瀏覽器是兩個網站，要分別登入；要邀請別人就用網路位址登入。
-- 目前是 http，只適合在家裡的網路使用。
+- 讓外面的網路也能連：用 [Tailscale Funnel](https://tailscale.com/kb/1223/funnel)（免費、https、朋友不用安裝）。安裝並登入 Tailscale 後執行 `tailscale funnel --bg 8090`，再把 `PUBLIC_URL` 改成它印出的網址，執行 `docker compose up -d`。關閉：`tailscale funnel --https=443 off`。沒有 https 時只在家裡的網路使用。
 - 加入身分功能之前建立的群組沒有綁定任何人，不會顯示，資料都還在。
 
 ## 假資料
@@ -54,7 +53,7 @@ seed 群組名稱是 `seed-00001` 起。seed 產生的 ops 不能拿來重播（
 
 單元測試：`dotnet test --solution SplitBill.slnx`（`global.json` 指定用 Microsoft.Testing.Platform）。
 
-本機除錯：`docker compose up -d db` 之後 `dotnet run --project src/SplitBill.Api`（連 localhost:5432）。
+本機除錯：`docker compose up -d db` 之後 `dotnet run --project src/SplitBill.Api`（連 localhost:5433，和 compose 是同一個資料庫）。這樣執行才有 API 測試頁：http://localhost:5101/scalar 、OpenAPI：http://localhost:5101/openapi/v1.json 。Docker 裡跑的是 Production，沒有測試頁。
 
 ## 注意
 - `db/init` 只會在 volume 第一次建立時執行。改了 schema 要 `docker compose down -v` 重建（資料會清掉），或對既有 DB 手動執行新檔：`docker compose exec -T db psql -U splitbill -d splitbill -v ON_ERROR_STOP=1 < db/init/002_create_expenses.sql`（003 以後同理，依檔名順序執行）。之後再導入正式 migration 工具。

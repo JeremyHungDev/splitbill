@@ -23,7 +23,7 @@
       換手機：本人在原本的裝置產生只能用一次的登入連結；建立者只能解除身分，不能代替產生（不然建立者就能看到對方的其他群組）。
       邀請連結會跳出 LINE 內建瀏覽器（身分會存在 LINE 裡，換瀏覽器就認不得）；還沒用真的 LINE 測過。
 - [ ] 手機遺失時登出那台裝置：目前沒有畫面，要直接刪 `sessions` 裡的資料。
-- [ ] https 對外連線（Cloudflare Tunnel，需要網域）。完成之前只在家裡網路使用。
+- [x] https 對外連線：Tailscale Funnel（免費、不用網域，中間看不到內容；網址是 ts.net，還在 beta）。不夠穩再買網域改用 Cloudflare Tunnel。
 
 ## 效能（數字見 docs/M1.md）
 - [x] 大群組餘額：已在 compose 套用 `random_page_cost = 1.1`（大群組吞吐量約 6.3 倍，數字見 docs/M1.md）。還不夠時再考慮 `expense_splits.group_id` + 索引，最後才是預先計算餘額。

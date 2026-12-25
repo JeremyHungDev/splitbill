@@ -263,4 +263,5 @@ Content-Type: application/json
 { "left": "https://example.com" }
 
 ### OpenAPI 文件
+# 只有 dotnet run（Development）才有，compose 回 404
 GET {{host}}/openapi/v1.json

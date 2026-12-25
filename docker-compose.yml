@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:17
+    restart: unless-stopped   # Docker 一啟動就跟著恢復（自己 docker compose stop 的除外）
     # random_page_cost 預設 4 是傳統硬碟的假設；SSD 上隨機讀幾乎和循序讀一樣快，
     # 用預設值會讓大群組的餘額查詢放棄索引、整張 expense_splits 全表掃描（數字見 docs/M1.md）
     command: ["postgres", "-c", "random_page_cost=1.1"]
@@ -8,8 +9,9 @@ services:
       POSTGRES_DB: splitbill
       POSTGRES_USER: splitbill
       POSTGRES_PASSWORD: splitbill_dev
+    # 只有這台電腦連得到（密碼寫在公開的專案裡）。用 5433，避開電腦上另外安裝的 PostgreSQL
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -20,11 +22,15 @@ services:
       retries: 20
 
   api:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: src/SplitBill.Api/Dockerfile
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
+      # Production：沒有 API 測試頁，出錯時不會把程式內部訊息回給瀏覽器
+      ASPNETCORE_ENVIRONMENT: Production
+      # 前面有 https 代理（Tailscale Funnel）時，依 X-Forwarded-Proto 判斷使用者用的是 https，cookie 才會加上 Secure
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__Default: "Host=db;Port=5432;Database=splitbill;Username=splitbill;Password=splitbill_dev"
       # 別人打開這個網站用的網址；login-link 指令印連結時用
