@@ -39,6 +39,26 @@ docker compose exec api dotnet SplitBill.Api.dll login-link
 - 讓外面的網路也能連：用 [Tailscale Funnel](https://tailscale.com/kb/1223/funnel)（免費、https、朋友不用安裝）。安裝並登入 Tailscale 後執行 `tailscale funnel --bg 8090`，再把 `PUBLIC_URL` 改成它印出的網址，執行 `docker compose up -d`。關閉：`tailscale funnel --https=443 off`。沒有 https 時只在家裡的網路使用。
 - 加入身分功能之前建立的群組沒有綁定任何人，不會顯示，資料都還在。
 
+## 備份
+每天 21:30 自動把整個資料庫（含收據照片）加密後放到備份資料夾，只留最近 14 份。需要 Windows、PowerShell 7.4 以上、Git for Windows（附 gpg）、Google Drive 電腦版。
+```powershell
+# 1. 在 .env 加上備份資料夾，例如 BACKUP_DIR=G:\我的雲端硬碟\SplitBill
+# 2. 設定密碼、建立排程、馬上備份一次。換密碼也是執行這個
+pwsh backup/setup.ps1
+# 隨時多備份一次
+pwsh backup/backup.ps1
+```
+- 密碼要另外存在這台電腦以外的地方，忘記就解不開。
+- 時間到了電腦要開著、已登入 Windows，Docker 和 Google Drive 都在執行。錯過時間會在下次登入後補做；失敗會跳通知，紀錄在 `~/.splitbill/backup.log`。
+- 檔案是標準的 GnuPG 格式（AES-256），不靠這裡的程式也能解：`gpg -o splitbill.dump -d 檔名.dump.gpg`，解開後是 `pg_restore` 用的格式。
+
+還原（新電腦）：裝好 Docker 和 Git，下載專案，然後
+```powershell
+docker compose up -d
+pwsh backup/restore.ps1 -File "備份檔路徑"
+```
+只會還原到還沒有群組的資料庫，不會蓋掉現有的帳。想確認備份能不能用，加上 `-Database restore_test`，會還原到另一個資料庫；看完用 `docker compose exec db dropdb -U splitbill restore_test` 刪掉。
+
 ## 假資料
 ```bash
 # 預設 1000 組（3–8 人；一般群組 10–100 筆費用，約 5% 大群組 1000–2000 筆），約 15 秒
