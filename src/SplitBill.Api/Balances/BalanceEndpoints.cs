@@ -45,6 +45,7 @@ public static class BalanceEndpoints
             )
             SELECT m.id                          AS MemberId,
                    m.display_name                AS DisplayName,
+                   m.left_at                     AS LeftAt,
                    COALESCE(p.paid, 0)::bigint   AS Paid,
                    COALESCE(o.owed, 0)::bigint   AS Owed,
                    t.expense_count               AS ExpenseCount,
@@ -59,7 +60,7 @@ public static class BalanceEndpoints
             new { groupId })).ToList();
 
         var members = rows
-            .Select(r => new MemberBalanceResponse(r.MemberId, r.DisplayName, r.Paid, r.Owed, r.Paid - r.Owed))
+            .Select(r => new MemberBalanceResponse(r.MemberId, r.DisplayName, r.Paid, r.Owed, r.Paid - r.Owed, r.LeftAt))
             .ToList();
 
         // 不變量：群組內淨額總和必須為 0（每筆費用 SUM(share) = amount 的直接結果）
@@ -81,5 +82,5 @@ public static class BalanceEndpoints
             settlements));
     }
 
-    private sealed record BalanceRow(Guid MemberId, string DisplayName, long Paid, long Owed, int ExpenseCount, long TotalAmount);
+    private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, int ExpenseCount, long TotalAmount);
 }

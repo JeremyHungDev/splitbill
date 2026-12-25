@@ -35,6 +35,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.MapGroupEndpoints();
+app.MapMemberEndpoints();
 app.MapExpenseEndpoints();
 app.MapBalanceEndpoints();
 app.MapReceiptEndpoints();

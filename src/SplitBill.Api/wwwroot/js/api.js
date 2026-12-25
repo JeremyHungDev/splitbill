@@ -32,6 +32,13 @@ export const getGroup = (groupId) => get(`/groups/${groupId}`);
 
 export const createGroup = async (group) => (await postJson('/groups', group)).body;
 
+export const addMember = async (groupId, displayName) => (await postJson(`/groups/${groupId}/members`, { displayName })).body;
+
+/** 離開群組；還沒結清時丟 ApiError(409) */
+export const leaveGroup = async (groupId, memberId) => (await request(`/groups/${groupId}/members/${memberId}/leave`, { method: 'POST' })).body;
+
+export const rejoinGroup = async (groupId, memberId) => (await request(`/groups/${groupId}/members/${memberId}/rejoin`, { method: 'POST' })).body;
+
 /** 費用列表，新到舊。下一頁：before 帶上一頁最後一筆的 id */
 export const listExpenses = (groupId, { before, limit = 50 } = {}) =>
   get(`/groups/${groupId}/expenses?${new URLSearchParams({ limit, ...(before ? { before } : {}) })}`);

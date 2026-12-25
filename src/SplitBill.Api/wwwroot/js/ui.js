@@ -11,6 +11,9 @@ export const money = (amount, currency) => `${currencySymbol(currency)}${amount.
 
 export const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei';
 
+/** 還在群組裡的成員（group.members 也包含已離開的，舊費用要用） */
+export const activeMembers = (group) => group.members.filter((m) => !m.leftAt);
+
 // Solarized 的 8 個強調色
 const AVATAR_COLORS = ['#b58900', '#cb4b16', '#dc322f', '#d33682', '#6c71c4', '#268bd2', '#2aa198', '#859900'];
 export function avatar(name, size = 'md') {

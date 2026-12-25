@@ -36,4 +36,13 @@ UNION ALL
 -- 4. 每筆費用都有對應的 op
 SELECT 'expense without op', COUNT(*)
 FROM expenses e LEFT JOIN ops o ON o.op_id = e.op_id
-WHERE o.op_id IS NULL;
+WHERE o.op_id IS NULL
+
+UNION ALL
+-- 5. 已離開的成員都結清了（淨額 = 0）
+SELECT 'left member with balance', COUNT(*)
+FROM group_members m
+WHERE m.left_at IS NOT NULL
+  AND COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.payer_id = m.id AND e.deleted_at IS NULL), 0)
+   <> COALESCE((SELECT SUM(s.share) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+                WHERE s.member_id = m.id AND e.deleted_at IS NULL), 0);

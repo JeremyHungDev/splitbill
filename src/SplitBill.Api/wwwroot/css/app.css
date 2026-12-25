@@ -280,6 +280,17 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .stats dt { color: var(--muted); }
 .stats dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ---------- 成員 ---------- */
+
+.add-member { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.add-member input { flex: 1; min-width: 0; }
+.add-member .field-error { flex-basis: 100%; }
+.member-list { list-style: none; margin: 0; padding: 0; }
+.member-list li { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.member-list li > div { min-width: 0; }
+.member-list .name { font-weight: 600; overflow-wrap: anywhere; }
+.member-list .icon-btn { margin-left: auto; }
+
 /* ---------- 結算 ---------- */
 
 .lead { padding: 16px 20px 0; margin: 0; }

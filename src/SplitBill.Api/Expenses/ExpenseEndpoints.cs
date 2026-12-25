@@ -104,9 +104,10 @@ public static class ExpenseEndpoints
         if (currency is null)
             return Results.Problem(statusCode: 404, title: "找不到群組");
 
-        // 依 id 排序，餘數規則的「member_id 最小」以資料庫的 uuid 排序為準
+        // 依 id 排序，餘數規則的「member_id 最小」以資料庫的 uuid 排序為準。
+        // FOR KEY SHARE：記帳期間成員不能離開（見 MemberEndpoints.Leave）；多筆費用同時記不會互相擋
         var members = (await conn.QueryAsync<MemberRow>(
-            "SELECT id, display_name AS DisplayName FROM group_members WHERE group_id = @groupId ORDER BY id",
+            "SELECT id, display_name AS DisplayName, left_at IS NOT NULL AS HasLeft FROM group_members WHERE group_id = @groupId ORDER BY id FOR KEY SHARE",
             new { groupId }, tx)).ToList();
         var memberIds = members.Select(m => m.Id).ToHashSet();
 
@@ -114,6 +115,10 @@ public static class ExpenseEndpoints
             errors["payerId"] = ["付款人不是這個群組的成員"];
         if (participantIds.Any(p => !memberIds.Contains(p)))
             errors["participantIds"] = ["有參與者不是這個群組的成員"];
+        if (members.FirstOrDefault(m => m.Id == payerId) is { HasLeft: true } leftPayer)
+            errors["payerId"] = [$"{leftPayer.DisplayName} 已經離開群組"];
+        if (members.Where(m => m.HasLeft && participantIds.Contains(m.Id)).Select(m => m.DisplayName).ToList() is { Count: > 0 } left)
+            errors["participantIds"] = [$"{string.Join("、", left)} 已經離開群組"];
         if (receiptId is not null && !await conn.ExecuteScalarAsync<bool>(
                 "SELECT EXISTS (SELECT 1 FROM receipts WHERE id = @receiptId AND group_id = @groupId)", new { receiptId, groupId }, tx))
             errors["receiptId"] = ["找不到這張收據，或收據不屬於這個群組"];
@@ -277,7 +282,7 @@ public static class ExpenseEndpoints
 
     private sealed record SplitRow(Guid ExpenseId, Guid MemberId, string DisplayName, long Share);
 
-    private sealed record MemberRow(Guid Id, string DisplayName);
+    private sealed record MemberRow(Guid Id, string DisplayName, bool HasLeft);
 
     private sealed record OpRow(string PayloadHash, int ResultStatus, string Result);
 }

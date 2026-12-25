@@ -28,6 +28,18 @@ Content-Type: application/json
 ### 不存在的群組（404）
 GET {{host}}/groups/00000000-0000-0000-0000-000000000000
 
+### 新增成員（201；同名回 400）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/members
+Content-Type: application/json
+
+{ "displayName": "阿強" }
+
+### 成員離開（淨額要是 0，否則 409）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/members/{{createGroup.response.body.$.members[2].id}}/leave
+
+### 重新加入
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/members/{{createGroup.response.body.$.members[2].id}}/rejoin
+
 ### 群組列表（新建的在前，預設 50 筆，最多 200）
 GET {{host}}/groups?limit=5
 Accept: application/json
