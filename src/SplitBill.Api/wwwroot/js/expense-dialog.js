@@ -1,13 +1,12 @@
-// 「新增費用」對話框：拍收據（或選照片）自動帶入，也可以直接手動填。
+// 「新增費用」對話框：拍收據（或選照片）自動帶入，也可以直接手動填。「修改費用」用同一個表單，但不能換收據。
 //
 // 收據：上傳後伺服器先讀電子發票 QR Code（金額、日期），再用電腦上的 Ollama 讀店名和時間補上。
 // 一張照片可以有好幾張發票，一張記一筆：送出後對話框留著，自動換下一張。
 import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
 import { sendOnce } from './send-once.js';
-import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, dialog, openDialog } from './ui.js';
+import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
 
-const once = sendOnce('expense');
 const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
 const RECEIPT_OFFSET = '+08:00';
 const RECEIPT_CURRENCY = 'TWD';
@@ -30,9 +29,13 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-/** onRecorded(expense)：每記好一筆呼叫一次（一張照片多張發票時會呼叫好幾次）。 */
-export function openExpenseDialog(group, onRecorded) {
-  const form = openDialog(formHtml(group), submit);
+/**
+ * onRecorded(expense)：每記好一筆呼叫一次（一張照片多張發票時會呼叫好幾次）。
+ * existing：要修改的費用，沒有就是新增。onStale：別人先改過了，畫面要更新
+ */
+export function openExpenseDialog(group, onRecorded, existing, onStale) {
+  const once = sendOnce(existing ? 'expense-edit' : 'expense');
+  const form = openDialog(formHtml(group, existing), submit);
   const field = (name) => form.elements.namedItem(name);
   const receiptInputs = [...form.querySelectorAll('.receipt-pick input')];
 
@@ -48,6 +51,8 @@ export function openExpenseDialog(group, onRecorded) {
     input.addEventListener('change', () => { if (input.files[0]) upload(input.files[0]); });
   }
   form.addEventListener('input', refresh);
+  const unchangedTime = existing && field('occurredAt').value;   // 瀏覽器正規化後的值，用來判斷時間有沒有改
+  const original = existing && JSON.stringify(readForm());
   dialog.onclick = (ev) => {
     const action = ev.target.closest('[data-action]')?.dataset.action;
     if (action === 'toggle-all') {
@@ -66,27 +71,34 @@ export function openExpenseDialog(group, onRecorded) {
     const data = new FormData(form);
     const description = String(data.get('description')).trim();
     const local = String(data.get('occurredAt'));   // 2026-11-01T10:38 或 2026-11-01T10:38:51，留空 = 送出的時間
-    const time = receipt
+    const time = existing ? editedTime(local) : receipt
       ? { occurredAt: (local.length === 16 ? `${local}:00` : local) + RECEIPT_OFFSET, occurredTz: RECEIPT_TZ }
       : { occurredAt: local && new Date(local).toISOString(), occurredTz: browserTz };
-    if (!local) delete time.occurredAt;
+    if (!local && !existing) delete time.occurredAt;
     return {
       payerId: String(data.get('payerId')),
       amount: Number(String(data.get('amount')).replace(/,/g, '')),
       participantIds: data.getAll('participantIds').map(String).sort(),
       ...time,
       ...(description ? { description } : {}),
-      ...(receipt ? { receiptId: receipt.id } : {}),
+      ...(receipt || existing?.receiptId ? { receiptId: receipt?.id ?? existing.receiptId } : {}),
     };
   }
 
-  const content = (expense) => ({ groupId: group.id, ...expense });
+  // 沒動過就照原樣送回去（畫面只到秒，重新換算會少掉零頭）；時區一律維持原本的
+  function editedTime(local) {
+    const occurredAt = local === unchangedTime ? existing.occurredAt
+      : local && fromLocalTime(local.length === 16 ? `${local}:00` : local, existing.occurredTz);
+    return { occurredAt, occurredTz: existing.occurredTz };
+  }
+
+  const content = (expense) => ({ groupId: group.id, ...expense, ...(existing ? { id: existing.id, version: existing.version } : {}) });
 
   // 每次內容有變就更新：每人分攤預覽、送出按鈕是「儲存」還是「重送」
   function refresh() {
     updateSplitPreview(form, group);
     const isRetry = once.isRetry(content(readForm()));
-    $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : `時區 ${receipt ? RECEIPT_TZ : browserTz}`;
+    $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : `時區 ${existing?.occurredTz ?? (receipt ? RECEIPT_TZ : browserTz)}`;
     const button = $('[data-submit]', form);
     const want = isRetry ? 'retry' : 'check';
     if (button.dataset.icon !== want) setIcon(button, want, isRetry ? '重送' : '儲存');
@@ -98,11 +110,16 @@ export function openExpenseDialog(group, onRecorded) {
     if (!Number.isInteger(expense.amount) || expense.amount <= 0) throw new api.ApiError(400, '', { amount: ['請輸入正整數金額'] });
     if (expense.participantIds.length === 0) throw new api.ApiError(400, '', { participantIds: ['至少選一位參與者'] });
 
+    if (existing && JSON.stringify(expense) === original && !once.isRetry(content(expense))) return true;   // 什麼都沒改
+
     let recorded;
     try {
-      recorded = await once.send(content(expense), async (opId) => (await api.createExpense(group.id, { opId, ...expense })).expense);
+      recorded = await once.send(content(expense), async (opId) => existing
+        ? api.updateExpense(group.id, existing.id, { opId, version: existing.version, ...expense })
+        : (await api.createExpense(group.id, { opId, ...expense })).expense);
     } catch (err) {
       refresh();
+      if (existing && err.status === 409) onStale();
       throw err;
     }
     onRecorded(recorded);
@@ -343,14 +360,19 @@ export function openExpenseDialog(group, onRecorded) {
 
 const TIME_HINT = '留空 = 儲存的時間';
 
-function formHtml(group) {
-  const members = activeMembers(group);
+function formHtml(group, existing) {
+  const payerId = existing?.payerId ?? group.myMemberId;
+  const isParticipant = (m) => !existing || existing.splits.some((s) => s.memberId === m.id);
+  // 已離開的人不能選，只留在他原本的位置（付款人或分攤），不然一打開就會被換成別人
+  const payers = group.members.filter((m) => !m.leftAt || m.id === payerId);
+  const participants = group.members.filter((m) => !m.leftAt || (existing && isParticipant(m)));
+  const name = (m) => esc(m.displayName) + (m.leftAt ? '（已離開）' : '');
   // 檔案 input 包在 label 裡、用 sr-only 藏起來（不是 display:none），手機瀏覽器才一定會開選擇器
   return `
     <form method="dialog" class="form">
-      <header class="dialog-head"><h2>新增費用 <span class="muted small">· ${esc(group.name)}</span></h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉" formnovalidate>${icon('x')}</button></header>
+      <header class="dialog-head"><h2>${existing ? '修改費用' : '新增費用'} <span class="muted small">· ${esc(group.name)}</span></h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉" formnovalidate>${icon('x')}</button></header>
       <p class="status-ok" data-status role="status"></p>
-      <fieldset>
+      ${existing ? '' : `<fieldset>
         <legend>收據（選填）</legend>
         <div class="receipt-pick">
           <label class="btn btn-secondary btn-icon tip-start" data-tip="拍照">${icon('camera')}<input class="sr-only" type="file" accept="image/*" capture="environment" aria-label="拍照"></label>
@@ -363,29 +385,29 @@ function formHtml(group) {
           <button type="button" class="icon-btn tip-end" data-action="remove-receipt" data-tip="不用這張收據" aria-label="不用這張收據">${icon('x')}</button>
         </div>
         <span class="field-error" data-error="receiptId"></span>
-      </fieldset>
+      </fieldset>`}
       <div class="hero-fields">
-        <input name="description" maxlength="100" autocomplete="off" placeholder="說明，例如：晚餐（選填）" aria-label="說明">
+        <input name="description" maxlength="100" autocomplete="off" placeholder="說明，例如：晚餐（選填）" aria-label="說明" value="${esc(existing?.description ?? '')}">
         <span class="field-error" data-error="description"></span>
-        <div class="money-input"><span>${esc(currencySymbol(group.currency).trim())}</span><input name="amount" inputmode="numeric" pattern="[0-9,]*" autocomplete="off" placeholder="0" aria-label="金額" required></div>
+        <div class="money-input"><span>${esc(currencySymbol(group.currency).trim())}</span><input name="amount" inputmode="numeric" pattern="[0-9,]*" autocomplete="off" placeholder="0" aria-label="金額" value="${existing?.amount ?? ''}" required></div>
         <span class="field-error" data-error="amount"></span>
       </div>
       <div class="row">
         <label>付款人
-          <select name="payerId">${members.map((m) => `<option value="${m.id}" ${m.id === group.myMemberId ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('')}</select>
+          <select name="payerId">${payers.map((m) => `<option value="${m.id}" ${m.id === payerId ? 'selected' : ''}>${name(m)}</option>`).join('')}</select>
           <span class="field-error" data-error="payerId"></span>
         </label>
         <label>消費時間
-          <input type="datetime-local" name="occurredAt" step="1">
-          <span class="muted small" data-time-hint>${TIME_HINT}</span>
+          <input type="datetime-local" name="occurredAt" step="1" ${existing ? `value="${toLocalTime(existing.occurredAt, existing.occurredTz)}" required` : ''}>
+          <span class="muted small" data-time-hint>${existing ? '' : TIME_HINT}</span>
           <span class="field-error" data-error="occurredAt"></span>
         </label>
       </div>
       <fieldset>
         <legend>平均分攤給 <button type="button" class="icon-btn icon-btn-sm" data-action="toggle-all" data-tip="全選 / 全不選" aria-label="全選 / 全不選">${icon('list-checks')}</button></legend>
         <div class="participants">
-          ${members.map((m) => `
-            <label class="check"><input type="checkbox" name="participantIds" value="${m.id}" checked>${avatar(m.displayName, 'sm')}<span>${esc(m.displayName)}</span><span class="share" data-share="${m.id}"></span></label>`).join('')}
+          ${participants.map((m) => `
+            <label class="check"><input type="checkbox" name="participantIds" value="${m.id}" ${isParticipant(m) ? 'checked' : ''}>${avatar(m.displayName, 'sm')}<span>${name(m)}</span><span class="share" data-share="${m.id}"></span></label>`).join('')}
         </div>
         <span class="field-error" data-error="participantIds"></span>
       </fieldset>

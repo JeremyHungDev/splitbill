@@ -66,6 +66,16 @@ export async function createExpense(groupId, expense) {
   return { expense: body, replayed };
 }
 
+// 修改、刪除、復原：version 是畫面上看到的版本；別人剛改過時丟 ApiError(409)。都回傳改完的那一筆
+const change = async (path, data, method = 'POST') =>
+  (await request(path, { method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } })).body;
+export const updateExpense = (groupId, id, expense) => change(`/groups/${groupId}/expenses/${id}`, expense, 'PUT');
+export const deleteExpense = (groupId, id, opId, version) => change(`/groups/${groupId}/expenses/${id}/delete`, { opId, version });
+export const restoreExpense = (groupId, id, opId, version) => change(`/groups/${groupId}/expenses/${id}/restore`, { opId, version });
+export const updateRepayment = (groupId, id, repayment) => change(`/groups/${groupId}/repayments/${id}`, repayment, 'PUT');
+export const deleteRepayment = (groupId, id, opId, version) => change(`/groups/${groupId}/repayments/${id}/delete`, { opId, version });
+export const restoreRepayment = (groupId, id, opId, version) => change(`/groups/${groupId}/repayments/${id}/restore`, { opId, version });
+
 /** 還款紀錄，新到舊 */
 export const listRepayments = (groupId, { limit = 50 } = {}) => get(`/groups/${groupId}/repayments?${new URLSearchParams({ limit })}`);
 

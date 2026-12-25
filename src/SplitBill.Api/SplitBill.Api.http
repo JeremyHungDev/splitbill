@@ -203,6 +203,49 @@ Content-Type: application/json
 GET {{host}}/groups/{{createGroup.response.body.$.id}}/repayments
 Accept: application/json
 
+### ===== 修改、刪除、復原 =====
+
+### 先記一筆要拿來改的費用
+# @name editable
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 300,
+  "participantIds": ["{{createGroup.response.body.$.members[0].id}}", "{{createGroup.response.body.$.members[1].id}}"]
+}
+
+### 修改費用（200，version 變成 2）。整筆換掉；version 是目前看到的版本，別人先改過了回 409
+# @name edited
+PUT {{host}}/groups/{{createGroup.response.body.$.id}}/expenses/{{editable.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "version": {{editable.response.body.$.version}},
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 320,
+  "participantIds": ["{{createGroup.response.body.$.members[0].id}}", "{{createGroup.response.body.$.members[1].id}}"],
+  "occurredAt": "2026-11-01T10:38:51+08:00",
+  "occurredTz": "Asia/Taipei",
+  "description": "晚餐"
+}
+
+### 刪除費用（200；只是標記，可以復原）。還款是 /repayments/{id}/delete
+# @name deleted
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses/{{editable.response.body.$.id}}/delete
+Content-Type: application/json
+
+{ "opId": "{{$guid}}", "version": {{edited.response.body.$.version}} }
+
+### 復原剛刪除的費用（200）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses/{{editable.response.body.$.id}}/restore
+Content-Type: application/json
+
+{ "opId": "{{$guid}}", "version": {{deleted.response.body.$.version}} }
+
 ### ===== 收據 / 電子發票 =====
 
 ### 上傳收據照片（multipart，欄位名稱 photo）：201；同一張再傳一次回 200 和同一筆

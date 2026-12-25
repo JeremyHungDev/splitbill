@@ -23,7 +23,7 @@ public static class BalanceEndpoints
             return Results.Problem(statusCode: 404, title: "找不到群組");
 
         // 付出、分攤、還款、筆數在同一條 SQL 算完：同一個 statement 看到的是同一份快照，
-        // 不會出現「算付出時有這筆、算分攤時沒有」的不一致。已軟刪除的費用不算。
+        // 不會出現「算付出時有這筆、算分攤時沒有」的不一致。已軟刪除的不算。
         var rows = (await conn.QueryAsync<BalanceRow>(
             """
             WITH live AS (
@@ -42,11 +42,11 @@ public static class BalanceEndpoints
             ),
             repaid AS (
                 SELECT from_member_id AS member_id, SUM(amount) AS repaid
-                FROM repayments WHERE group_id = @groupId GROUP BY from_member_id
+                FROM repayments WHERE group_id = @groupId AND deleted_at IS NULL GROUP BY from_member_id
             ),
             received AS (
                 SELECT to_member_id AS member_id, SUM(amount) AS received
-                FROM repayments WHERE group_id = @groupId GROUP BY to_member_id
+                FROM repayments WHERE group_id = @groupId AND deleted_at IS NULL GROUP BY to_member_id
             ),
             totals AS (
                 SELECT COUNT(*)::int AS expense_count, COALESCE(SUM(amount), 0)::bigint AS total_amount FROM live

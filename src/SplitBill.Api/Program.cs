@@ -50,8 +50,10 @@ app.MapInviteEndpoints();
 app.MapGroupEndpoints();
 app.MapMemberEndpoints();
 app.MapExpenseEndpoints();
+app.MapExpenseChangeEndpoints();
 app.MapBalanceEndpoints();
 app.MapRepaymentEndpoints();
+app.MapRepaymentChangeEndpoints();
 app.MapReceiptEndpoints();
 
 app.Run();

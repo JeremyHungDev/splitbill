@@ -83,7 +83,7 @@ public static class MemberEndpoints
                   - COALESCE((SELECT SUM(s.share) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
                               WHERE e.group_id = @groupId AND s.member_id = @memberId AND e.deleted_at IS NULL), 0)
                   + COALESCE((SELECT SUM(CASE WHEN from_member_id = @memberId THEN amount ELSE -amount END) FROM repayments
-                              WHERE group_id = @groupId AND @memberId IN (from_member_id, to_member_id)), 0))::bigint
+                              WHERE group_id = @groupId AND deleted_at IS NULL AND @memberId IN (from_member_id, to_member_id)), 0))::bigint
             """,
             new { groupId, memberId }, tx);
         if (net != 0)

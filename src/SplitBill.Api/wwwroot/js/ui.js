@@ -11,6 +11,22 @@ export const money = (amount, currency) => `${currencySymbol(currency)}${amount.
 
 export const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei';
 
+/** 某個時區的當地時間，datetime-local 用的格式：2026-11-01T10:38:51 */
+export function toLocalTime(iso, timeZone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+/** toLocalTime 的反向。先當成 UTC，再用那個時區的時差修正；做兩次，剛好碰到日光節約時間切換也對 */
+export function fromLocalTime(local, timeZone) {
+  const wanted = Date.parse(`${local}Z`);
+  let utc = wanted;
+  for (let i = 0; i < 2; i++) utc += wanted - Date.parse(`${toLocalTime(new Date(utc).toISOString(), timeZone)}Z`);
+  return new Date(utc).toISOString();
+}
+
 /** 還在群組裡的成員（group.members 也包含已離開的，舊費用要用） */
 export const activeMembers = (group) => group.members.filter((m) => !m.leftAt);
 

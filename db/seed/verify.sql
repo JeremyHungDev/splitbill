@@ -44,8 +44,8 @@ SELECT 'left member with balance', COUNT(*)
 FROM group_members m
 WHERE m.left_at IS NOT NULL
   AND COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.payer_id = m.id AND e.deleted_at IS NULL), 0)
-    + COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.from_member_id = m.id), 0)
-    - COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.to_member_id = m.id), 0)
+    + COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.from_member_id = m.id AND r.deleted_at IS NULL), 0)
+    - COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.to_member_id = m.id AND r.deleted_at IS NULL), 0)
    <> COALESCE((SELECT SUM(s.share) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
                 WHERE s.member_id = m.id AND e.deleted_at IS NULL), 0)
 
