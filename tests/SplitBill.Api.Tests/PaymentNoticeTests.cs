@@ -47,6 +47,17 @@ public class PaymentNoticeTests
     [Fact]
     public void 控制字元會拿掉() => Assert.Equal("付款完成\n商店:A\"B", PaymentNotice.Clean("付款完成\0\n\n  商店：A\"B\u0007 "));
 
+    [Theory]
+    [InlineData("{\"title\":\"LINE錢包\",\"text\":\"付款完成\\n商店：\\\"A\\\"\"}", "LINE錢包\n付款完成\n商店：\"A\"")]
+    [InlineData("{\"text\":\"付款完成\",\"title\":\"\"}", "付款完成")]
+    [InlineData("{\"title\":null,\"text\":5}", "")]
+    [InlineData("{}", "")]
+    [InlineData("", null)]
+    [InlineData("付款完成", null)]
+    [InlineData("[\"付款完成\"]", null)]
+    [InlineData("{\"text\":\"\\ud800\"}", null)]
+    public void iPhone送來的JSON(string body, string? text) => Assert.Equal(text, InboxEndpoints.TextFromJson(body));
+
     [Fact]
     public void 重複的行和手機沒換掉的變數會拿掉() =>
         Assert.Equal("LINE錢包\n付款完成\n商店:A", PaymentNotice.Clean("LINE錢包\n付款完成\n付款完成\n商店：A\n{not_text_big}"));

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Npgsql;
 using SplitBill.Api.Identity;
@@ -31,7 +32,7 @@ public static class InboxEndpoints
     {
         // 手機沒有 cookie，用自己的金鑰，所以不經過 AccessMiddleware 的檢查
         app.MapPost("/inbox", Receive).WithTags("Inbox").WithName("ReceiveNotification").AllowAnonymous()
-            .Accepts<string>("text/plain").Produces<ReceiveResponse>();
+            .Accepts<string>("text/plain", "application/json").Produces<ReceiveResponse>();
 
         var me = app.MapGroup("/me").WithTags("Inbox");
         me.MapGet("/inbox", ListPending).WithName("ListInbox");
@@ -44,8 +45,9 @@ public static class InboxEndpoints
     }
 
     /// <summary>
-    /// 手機送來一則通知。Authorization: Bearer 金鑰；內容是通知的純文字（標題和內文）。
-    /// 不收 JSON：手機 App 是把通知原樣塞進去，裡面有引號或換行就不是合法的 JSON 了。
+    /// 手機送來一則通知。Authorization: Bearer 金鑰。內容有兩種：
+    ///   * 純文字（標題和內文）：Android 的 MacroDroid 把通知原樣塞進去，裡面有引號或換行，組不出合法的 JSON。
+    ///   * JSON { "title", "text" }：iPhone 的捷徑會自己跳脫，用欄位填比較好設定。
     /// at：通知的時間（毫秒），沒帶或不合理就用現在。重送時帶同一個 at 就不會變成兩筆。
     /// 不是付款完成的通知不會存下來。
     /// </summary>
@@ -63,6 +65,12 @@ public static class InboxEndpoints
 
         if (await ReadText(http.Request) is not { } body)
             return Results.Problem(statusCode: 413, title: "通知內容太長");
+        if (http.Request.HasJsonContentType())
+        {
+            if (TextFromJson(body) is not { } fromJson)
+                return Results.Problem(statusCode: 400, title: "JSON 格式不正確，要像 { \"title\": \"…\", \"text\": \"…\" }");
+            body = fromJson;
+        }
         var text = PaymentNotice.Clean(body);
         var notice = PaymentNotice.Parse(text);
 
@@ -112,6 +120,23 @@ public static class InboxEndpoints
             && ms >= now.AddDays(-7).ToUnixTimeMilliseconds())
             time = DateTimeOffset.FromUnixTimeMilliseconds(ms);
         return OpLog.TruncateToMicroseconds(time);
+    }
+
+    /// <summary>標題和內文接起來。欄位沒填（捷徑的變數是空的）沒關係；不是 JSON 物件回 null。</summary>
+    public static string? TextFromJson(string body)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
+            return string.Join('\n', new[] { "title", "text" }
+                .Select(name => json.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : "")
+                .Where(value => value != ""));
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)   // 後者：字串裡有不成對的 \uD800
+        {
+            return null;
+        }
     }
 
     private static async Task<string?> ReadText(HttpRequest request)
