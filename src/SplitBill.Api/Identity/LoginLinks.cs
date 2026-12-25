@@ -1,10 +1,14 @@
+using System.Text.RegularExpressions;
 using Dapper;
 using Npgsql;
+using ZXingCpp;
 
 namespace SplitBill.Api.Identity;
 
 public record MeResponse(bool SignedIn, string? DisplayName);
-public record LoginLinkResponse(string Token, DateTimeOffset ExpiresAt);
+/// <param name="Url">對外網址（PublicUrl）的登入連結；沒設定對外網址時是 null，其他裝置連不到 localhost</param>
+/// <param name="QrSvg">Url 的 QR Code，給手機掃</param>
+public record LoginLinkResponse(string Token, DateTimeOffset ExpiresAt, string? Url, string? QrSvg);
 public record LoginRequest(string? Token);
 
 /// <summary>一次性登入連結：把同一個身分帶到另一台裝置（換手機、電腦和手機一起用）。</summary>
@@ -31,11 +35,39 @@ public static class LoginLinks
     }
 
     /// <summary>只能產生自己的登入連結。</summary>
-    private static async Task<IResult> CreateLoginLink(HttpContext http, NpgsqlDataSource db)
+    private static async Task<IResult> CreateLoginLink(HttpContext http, NpgsqlDataSource db, IConfiguration config)
     {
         await using var conn = await db.OpenConnectionAsync();
-        return Results.Ok(await Create(conn, http.GetPerson().PersonId));
+        var (token, expiresAt) = await Create(conn, http.GetPerson().PersonId);
+        var url = PublicLoginUrl(config["PublicUrl"], token);
+        return Results.Ok(new LoginLinkResponse(token, expiresAt, url, url is null ? null : QrSvg(url)));
     }
+
+    /// <summary>其他裝置打得開的登入連結；沒設定對外網址（或設成 localhost）時是 null。</summary>
+    public static string? PublicLoginUrl(string? publicUrl, string token) =>
+        Uri.TryCreate(publicUrl, UriKind.Absolute, out var uri) && !uri.IsLoopback
+            ? $"{publicUrl.TrimEnd('/')}/?openExternalBrowser=1#/login/{token}"   // 參數的用途見 identity.js
+            : null;
+
+    public static string QrSvg(string text)
+    {
+        using var qr = new Barcode(text, new CreatorOptions(BarcodeFormat.QRCode));
+        using var options = new WriterOptions { AddQuietZones = true };   // 四周要留白，相機才認得出來
+        // 補上 viewBox，網頁才能放大
+        return Regex.Replace(qr.ToSVG(options), "<svg width=\"(\\d+)\" height=\"(\\d+)\"", "$0 viewBox=\"0 0 $1 $2\"");
+    }
+
+    /// <summary>
+    /// 這台裝置原本是另一個人（例如手機先用邀請連結加入過）時，手機自動輸入跟著換過去，
+    /// 不然付款會一直送到沒有人看的那個身分。群組成員和帳目不動。
+    /// 先改金鑰再改待確認：InboxEndpoints.Receive 會鎖住金鑰，所以正在寫入的那一筆也會一起帶走。
+    /// </summary>
+    private static Task MovePhones(NpgsqlConnection conn, NpgsqlTransaction tx, Guid from, Guid to) => conn.ExecuteAsync(
+        """
+        UPDATE phone_keys SET person_id = @to WHERE person_id = @from;
+        UPDATE inbox_items SET person_id = @to WHERE person_id = @from;
+        """,
+        new { from, to }, tx);
 
     private static async Task<IResult> Login(LoginRequest request, HttpContext http, NpgsqlDataSource db)
     {
@@ -51,15 +83,17 @@ public static class LoginLinks
             new { hash = Sessions.Hash(request.Token ?? "") }, tx);
         if (personId is null)
             return Results.Problem(statusCode: 404, title: "登入連結已經用過或過期，請重新產生一個");
+        if (http.TryGetPerson() is { } before && before.PersonId != personId)
+            await MovePhones(conn, tx, before.PersonId, personId.Value);
         var token = await Sessions.Start(conn, tx, http, personId.Value);
         await tx.CommitAsync();
         Sessions.SetCookie(http, token);
         return Results.NoContent();
     }
 
-    private static async Task<LoginLinkResponse> Create(NpgsqlConnection conn, Guid personId)
+    private static async Task<(string Token, DateTimeOffset ExpiresAt)> Create(NpgsqlConnection conn, Guid personId)
     {
-        var link = new LoginLinkResponse(Sessions.NewToken(), DateTimeOffset.UtcNow + Lifetime);
+        var link = (Token: Sessions.NewToken(), ExpiresAt: DateTimeOffset.UtcNow + Lifetime);
         await conn.ExecuteAsync(
             """
             DELETE FROM login_links WHERE expires_at < now() - interval '1 day';

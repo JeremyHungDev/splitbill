@@ -28,7 +28,7 @@ const postJson = (path, data) => request(path, { method: 'POST', body: JSON.stri
 /** { signedIn, displayName } */
 export const getMe = () => get('/me');
 
-/** 自己的一次性登入連結，{ token, expiresAt } */
+/** 自己的一次性登入連結，{ token, expiresAt, url, qrSvg }；沒設定對外網址時 url 和 qrSvg 是 null */
 export const createLoginLink = async () => (await request('/me/login-links', { method: 'POST' })).body;
 export const login = (token) => postJson('/login', { token });
 
