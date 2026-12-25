@@ -1,5 +1,5 @@
-# 用 docker compose 跑時是 8080；dotnet run 本機跑時改成 http://localhost:5101
-@host = http://localhost:8080
+# 用 docker compose 跑時是 8090；dotnet run 本機跑時改成 http://localhost:5101
+@host = http://localhost:8090
 
 ### 建立群組
 # @name createGroup

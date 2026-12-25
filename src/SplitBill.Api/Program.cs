@@ -25,9 +25,14 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference(); // API 測試頁：/scalar
 }
 
-// 使用者介面（wwwroot）：目前是假資料的畫面原型，之後再接 API
+// 使用者介面（wwwroot）：靜態檔案，由瀏覽器直接呼叫下面的 API
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// 頁面 / JS / CSS 一律 no-cache：瀏覽器每次用 ETag 問一下有沒有改（沒改回 304），
+// 避免手機一直拿舊版 JS（沒有這行時瀏覽器會依 Last-Modified 自己猜快取多久）
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+});
 
 app.MapGroupEndpoints();
 app.MapExpenseEndpoints();

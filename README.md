@@ -9,6 +9,7 @@
 - API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 淨額，加上結算清單；淨額總和必為 0）
 - API：`POST /groups/{id}/receipts`（上傳收據照片，自動讀電子發票 QR Code；一張照片可以拍好幾張發票，回應的 `invoices` 每張一筆）、`GET …/receipts/{rid}`、`GET …/receipts/{rid}/photo`、`POST …/receipts/{rid}/read-text`（用本機 Ollama 讀照片上的店名、開立時間）、`POST /einvoice/parse`（直接貼 QR 文字）
 - 收據文字辨識需要電腦上開著 [Ollama](https://ollama.com) 並下載本機視覺模型：`ollama pull qwen3-vl:8b-instruct-q8_0`（約 10 GB，建議有 GPU）。容器透過 `host.docker.internal:11434` 連過去，設定在 docker-compose.yml 的 `Ollama__BaseUrl` / `Ollama__Model`；名稱帶 `cloud` 的模型會把照片送出這台電腦，程式會拒絕。沒開 Ollama 時一樣能記帳，只是店名和時間要自己填。
+- 費用可帶選填的 `description`（店家 / 說明）和 `occurredAt`；首頁的「新增費用」上傳收據後會自動帶入金額、店名、消費時間；照片裡有好幾張發票時一張記一筆，送出後自動換下一張
 - 假資料：`db/seed/seed.sql`（預設 1000 組），不變量檢查：`db/seed/verify.sql`
 - 壓測：`loadtest/`（k6，用 Docker image 執行）
 
@@ -17,8 +18,8 @@ M1 的設計決策、壓測數字、待決事項：見 [`docs/M1.md`](docs/M1.md
 ## 啟動
 ```bash
 docker compose up -d --build
-# 畫面原型（假資料）: http://localhost:8080
-# API 測試頁（Scalar）: http://localhost:8080/scalar   OpenAPI: http://localhost:8080/openapi/v1.json
+# 使用者介面: http://localhost:8090（進入群組 → 新增費用，可以拍收據自動帶入）
+# API 測試頁（Scalar）: http://localhost:8090/scalar   OpenAPI: http://localhost:8090/openapi/v1.json
 ```
 用 VS Code 打開 `src/SplitBill.Api/SplitBill.Api.http` 就能直接送請求（需要 REST Client 或 C# Dev Kit）。
 

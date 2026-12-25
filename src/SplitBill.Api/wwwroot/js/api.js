@@ -1,0 +1,56 @@
+// 呼叫後端 API。失敗一律丟 ApiError：
+//   status = HTTP 狀態碼；0 = 連不到伺服器或沒收到回應
+//   errors = 欄位名稱 → 訊息陣列（後端的 ValidationProblem）
+
+export class ApiError extends Error {
+  constructor(status, title, errors = {}) {
+    super(title);
+    this.status = status;
+    this.errors = errors;
+  }
+}
+
+async function request(path, options = {}) {
+  let res, body;
+  try {
+    res = await fetch(path, { ...options, headers: { Accept: 'application/json', ...options.headers } });
+    body = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
+  } catch {
+    throw new ApiError(0, '連不到伺服器');
+  }
+  if (!res.ok) throw new ApiError(res.status, body?.title || `伺服器回應錯誤（HTTP ${res.status}）`, body?.errors);
+  return { body, replayed: res.headers.get('Idempotent-Replayed') === 'true' };
+}
+
+const get = async (path) => (await request(path)).body;
+const postJson = (path, data) => request(path, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
+
+/** 群組列表，新建的在前（不含成員，只有 memberCount / expenseCount） */
+export const listGroups = ({ q = '', limit = 50 } = {}) => get(`/groups?${new URLSearchParams({ limit, ...(q ? { q } : {}) })}`);
+
+export const getGroup = (groupId) => get(`/groups/${groupId}`);
+
+export const createGroup = async (group) => (await postJson('/groups', group)).body;
+
+/** 費用列表，新到舊。下一頁：before 帶上一頁最後一筆的 id */
+export const listExpenses = (groupId, { before, limit = 50 } = {}) =>
+  get(`/groups/${groupId}/expenses?${new URLSearchParams({ limit, ...(before ? { before } : {}) })}`);
+
+/** 回傳 { expense, replayed }；replayed = 這個 opId 之前就記過了，這是第一次的結果 */
+export async function createExpense(groupId, expense) {
+  const { body, replayed } = await postJson(`/groups/${groupId}/expenses`, expense);
+  return { expense: body, replayed };
+}
+
+export const getBalances = (groupId) => get(`/groups/${groupId}/balances`);
+
+/** 上傳收據照片，伺服器會讀 QR Code。同一張照片重傳不會存成兩份 */
+export async function uploadReceipt(groupId, file) {
+  const form = new FormData();
+  form.append('photo', file);   // 不要自己設 Content-Type：瀏覽器要帶 multipart 的 boundary
+  return (await request(`/groups/${groupId}/receipts`, { method: 'POST', body: form })).body;
+}
+
+/** 用電腦上的 Ollama 讀照片上印的店名、時間（第一次要載入模型，30 秒到兩分鐘；之後一張發票約 5–10 秒） */
+export const readReceiptText = async (groupId, receiptId) =>
+  (await request(`/groups/${groupId}/receipts/${receiptId}/read-text`, { method: 'POST' })).body;
