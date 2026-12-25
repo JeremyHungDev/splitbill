@@ -3,6 +3,8 @@ import { icon } from './icons.js';
 import { $, esc, money, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
+import { sendOnce } from './send-once.js';
+import { showNotice, showUndo } from './toast.js';
 import { renderJoin, renderLogin, renderSignedOut, openLoginLinkDialog, inviteUrl, linkField, bindLinkField } from './identity.js';
 
 const SIDEBAR_GROUPS = 20;
@@ -34,7 +36,7 @@ function balanceLabel(net, currency) {
 // 每次換頁加一。資料回來時如果已經換到別頁，就不要再畫（不然慢的回應會蓋掉新的畫面）
 let visit = 0;
 let openGroup = null;      // 目前畫面上的群組
-let justRecorded = null;   // 剛記好的費用：列表畫好後捲到那一筆並閃一下
+let justRecorded = null;   // 剛記好或改好的費用：列表畫好後捲到那一筆並閃一下
 
 async function route() {
   const current = ++visit;
@@ -169,7 +171,7 @@ async function renderGroup(group, isCurrent) {
   $('#main').innerHTML = `
     ${groupHead(group, 'expenses')}
     ${recorded && !expenses.some((e) => e.id === recorded.id)
-      ? `<p class="list-note status-ok">已記錄 ${esc(recorded.description ?? '')} ${money(recorded.amount, recorded.currency)}。消費日期比較早，排在列表後面。</p>` : ''}
+      ? `<p class="list-note status-ok">已${recorded.version > 1 ? '修改' : '記錄'} ${esc(recorded.description ?? '')} ${money(recorded.amount, recorded.currency)}。消費日期比較早，排在列表後面。</p>` : ''}
     ${expenses.length === 0 ? `
       <div class="empty">
         <h2>還沒有任何費用</h2>
@@ -206,6 +208,7 @@ async function renderGroup(group, isCurrent) {
 
   const list = $('#expense-list');
   const more = $('.load-more');
+  const shown = new Map();   // 畫面上的費用，id → 費用
   let lastMonth;
   let lastId;
   const append = (page) => {
@@ -218,10 +221,18 @@ async function renderGroup(group, isCurrent) {
       }
       list.lastElementChild.insertAdjacentHTML('beforeend', expenseRow(e, p, group, e.id === recorded?.id));
       lastId = e.id;
+      shown.set(e.id, e);
     }
     more.hidden = page.length < EXPENSES_PER_PAGE;
   };
   append(expenses);
+  list.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-edit], [data-delete]');
+    if (!button) return;
+    const expense = shown.get(button.closest('[data-expense]').dataset.expense);
+    if (button.matches('[data-edit]')) editExpense(group, expense);
+    else remove(group, 'Expense', expense, expenseLabel(expense), button);
+  });
 
   $('button', more).addEventListener('click', async (ev) => {
     const button = ev.currentTarget;
@@ -290,10 +301,14 @@ function expenseRow(e, p, group, highlight) {
               <li>${avatar(s.displayName, 'sm')}<span>${esc(s.displayName)}</span><span class="amount">${money(s.share, e.currency)}</span></li>`).join('')}
           </ul>
           <p class="muted small">
-            ${p.year}/${p.month}/${p.day} ${p.time}（${esc(e.occurredTz)}）·
-            opId <code>${esc(e.opId.slice(0, 8))}…</code>
+            ${p.year}/${p.month}/${p.day} ${p.time}（${esc(e.occurredTz)}）
             ${e.receiptId ? `· <a href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo>收據照片</a>` : ''}
           </p>
+          <div class="row-actions">
+            <button type="button" class="icon-btn" data-edit data-tip="修改" aria-label="修改 ${esc(expenseLabel(e))}">${icon('pencil')}</button>
+            <button type="button" class="icon-btn" data-delete data-tip="刪除" aria-label="刪除 ${esc(expenseLabel(e))}">${icon('trash')}</button>
+            <span class="field-error" role="alert"></span>
+          </div>
         </div>
       </details>
     </li>`;
@@ -330,7 +345,17 @@ async function renderSettle(group, isCurrent) {
       <ul class="repayments">
         ${repayments.map((r) => {
           const p = dateParts(r.createdAt);
-          return `<li><span class="muted small">${p.year}/${p.month}/${p.day}</span><span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span><span class="amount">${money(r.amount, c)}</span></li>`;
+          return `
+            <li data-repayment="${r.id}">
+              <span class="muted small">${p.year}/${p.month}/${p.day}</span>
+              <span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span>
+              <span class="amount">${money(r.amount, c)}</span>
+              <span class="row-actions">
+                <button type="button" class="icon-btn icon-btn-sm tip-end" data-edit data-tip="修改" aria-label="修改 ${esc(repaymentLabel(r))}">${icon('pencil')}</button>
+                <button type="button" class="icon-btn icon-btn-sm tip-end" data-delete data-tip="刪除" aria-label="刪除 ${esc(repaymentLabel(r))}">${icon('trash')}</button>
+              </span>
+              <span class="field-error" role="alert"></span>
+            </li>`;
         }).join('')}
       </ul>
       ${repayments.length === REPAYMENTS_SHOWN ? `<p class="muted small list-note">只顯示最近 ${REPAYMENTS_SHOWN} 筆。</p>` : ''}`}
@@ -354,12 +379,22 @@ async function renderSettle(group, isCurrent) {
       <h3>怎麼算的？</h3>
       <p class="muted small">每人淨額 = 付出 − 應分攤 + 還給別人的 − 收到的還款。欠最多的人先付給被欠最多的人，一方歸零就換下一位。</p>
       <p class="muted small">全群組淨額加總一定是 0；不是 0 代表資料有問題，後端會直接報錯。</p>
-      <p class="muted small">還款記錯了，可以按「還款紀錄」旁的 ＋，把付款人和收款人對調再記一筆更正。</p>
+      <p class="muted small">還款記錯了，可以在「還款紀錄」修改或刪除。</p>
     </section>
   `;
   for (const button of document.querySelectorAll('[data-repay]')) {
-    button.addEventListener('click', () => openRepayDialog(group, balances.settlements[button.dataset.repay], route));
+    button.addEventListener('click', () => openRepayDialog(group, balances.settlements[button.dataset.repay], (r) => {
+      refreshGroup(group);
+      offerUndo(group, 'Repayment', `已記錄 ${repaymentLabel(r)}`, [r]);
+    }));
   }
+  $('.repayments')?.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-edit], [data-delete]');
+    if (!button) return;
+    const repayment = repayments.find((r) => r.id === button.closest('[data-repayment]').dataset.repayment);
+    if (button.matches('[data-edit]')) editRepayment(group, repayment);
+    else remove(group, 'Repayment', repayment, repaymentLabel(repayment), button);
+  });
 }
 
 function repaidLabel(m, currency) {
@@ -368,6 +403,8 @@ function repaidLabel(m, currency) {
 }
 
 // ---------- 群組：成員 ----------
+
+let showLeft = false;   // 「已離開」有沒有展開；預設收合，重畫時維持原樣
 
 async function renderMembers(group, isCurrent) {
   const [balances, invite] = await Promise.all([api.getBalances(group.id), api.getInviteLink(group.id)]);
@@ -406,7 +443,8 @@ async function renderMembers(group, isCurrent) {
         </li>`).join('')}
     </ul>
     ${left.length ? `
-      <h3 class="month">已離開</h3>
+      <details class="left-members" ${showLeft ? 'open' : ''}>
+      <summary class="month"><h3>已離開（${left.length}）</h3>${icon('chevron-down')}</summary>
       <ul class="member-list">
         ${left.map((m) => {
           const p = dateParts(m.leftAt);
@@ -418,7 +456,8 @@ async function renderMembers(group, isCurrent) {
           </li>`;
         }).join('')}
       </ul>
-      <p class="field-error list-note" id="rejoin-error" role="alert"></p>` : ''}
+      <p class="field-error list-note" id="rejoin-error" role="alert"></p>
+      </details>` : ''}
   `;
   $('#aside').innerHTML = `
     <section class="panel">
@@ -429,6 +468,7 @@ async function renderMembers(group, isCurrent) {
     </section>
   `;
 
+  $('.left-members')?.addEventListener('toggle', (ev) => (showLeft = ev.target.open));
   bindLinkField($('.invite'));
   $('#reset-invite')?.addEventListener('click', async (ev) => {
     ev.currentTarget.disabled = true;
@@ -584,12 +624,87 @@ async function openNewGroup() {
 
 function openNewExpense() {
   const group = openGroup;
+  const recorded = [];   // 一張照片多張發票會記好幾筆，復原時一起收回
   openExpenseDialog(group, (expense) => {
+    recorded.push(expense);
     justRecorded = expense;
     const target = `#/groups/${group.id}`;
     if (location.hash === target) route();
     else location.hash = target;   // 從結算頁新增的：換到費用列表（hashchange 會重畫）
+    offerUndo(group, 'Expense', recorded.length > 1 ? `已記錄 ${recorded.length} 筆費用` : `已記錄 ${expenseLabel(expense)}`, recorded);
   });
+}
+
+// ---------- 修改、刪除、復原 ----------
+// kind：'Expense' 或 'Repayment'，對應 api 的 deleteExpense / deleteRepayment…
+
+const undoOnce = sendOnce('undo');
+const deleteOnce = sendOnce('delete');
+const expenseLabel = (e) => `${e.description ?? '費用'} ${money(e.amount, e.currency)}`;
+const repaymentLabel = (r) => `${r.fromDisplayName} 付給 ${r.toDisplayName} ${money(r.amount, r.currency)}`;
+
+/** 還在這個群組的畫面上才重畫（復原時使用者可能已經換到別頁） */
+function refreshGroup(group) {
+  if (openGroup?.id === group.id) route();
+}
+
+/** 剛新增的可以收回（刪除）。items 一筆一筆來，成功的先拿掉，中途失敗再按一次時只會處理剩下的 */
+function offerUndo(group, kind, text, items) {
+  const left = [...items];
+  showUndo(text, async () => {
+    while (left.length) {
+      const { id, version } = left.at(-1);
+      await undoOnce.send({ action: `delete${kind}`, id, version }, (opId) => api[`delete${kind}`](group.id, id, opId, version));
+      left.pop();
+    }
+  }, () => refreshGroup(group));
+}
+
+async function remove(group, kind, item, label, button) {
+  const error = $('.field-error', button.closest('li'));
+  error.textContent = '';
+  button.disabled = true;
+  let deleted;
+  try {
+    deleted = await deleteOnce.send({ kind, id: item.id, version: item.version }, (opId) => api[`delete${kind}`](group.id, item.id, opId, item.version));
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;
+    button.disabled = false;
+    error.textContent = err.status === 0 || err.status >= 500 ? '沒有收到確認，請再按一次刪除' : err.message;
+    if (err.status === 409) {
+      showNotice(err.message);
+      refreshGroup(group);
+    }
+    return;
+  }
+  refreshGroup(group);
+  const { id, version } = deleted;
+  showUndo(`已刪除 ${label}`,
+    () => undoOnce.send({ action: `restore${kind}`, id, version }, (opId) => api[`restore${kind}`](group.id, id, opId, version)),
+    () => refreshGroup(group));
+}
+
+function editExpense(group, before) {
+  openExpenseDialog(group, (after) => {
+    justRecorded = after;
+    refreshGroup(group);
+    const { payerId, amount, occurredAt, occurredTz, receiptId, description } = before;
+    const content = { version: after.version, payerId, amount, participantIds: before.splits.map((s) => s.memberId), occurredAt, occurredTz, receiptId, description };
+    showUndo(`已修改 ${expenseLabel(after)}`,
+      () => undoOnce.send({ id: after.id, ...content }, (opId) => api.updateExpense(group.id, after.id, { opId, ...content })),
+      () => refreshGroup(group));
+  }, before, () => refreshGroup(group));
+}
+
+function editRepayment(group, before) {
+  openRepayDialog(group, null, (after) => {
+    refreshGroup(group);
+    const { fromMemberId, toMemberId, amount } = before;
+    const content = { version: after.version, fromMemberId, toMemberId, amount };
+    showUndo(`已修改 ${repaymentLabel(after)}`,
+      () => undoOnce.send({ id: after.id, ...content }, (opId) => api.updateRepayment(group.id, after.id, { opId, ...content })),
+      () => refreshGroup(group));
+  }, before, () => refreshGroup(group));
 }
 
 // ---------- 全域按鈕 ----------

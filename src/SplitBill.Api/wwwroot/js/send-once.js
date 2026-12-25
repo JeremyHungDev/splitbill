@@ -43,8 +43,7 @@ export function sendOnce(kind) {
           // 不知道伺服器有沒有記錄，保留 opId 讓使用者重送
           throw new ApiError(err.status, `沒有收到確認（${err.message}），不確定有沒有記錄成功。請按「重送」，不會記成兩筆。`);
         }
-        clear();   // 伺服器明確拒絕，沒有寫入
-        if (err.status === 409) throw new ApiError(409, '這個操作編號已經用在別的內容上，請再按一次儲存。');   // 正常流程不會發生
+        clear();   // 伺服器明確拒絕，沒有寫入；原因用伺服器的說明（409 可能是別人剛改過、有人已離開…）
         throw err;
       }
     },

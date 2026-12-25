@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text;
 using System.Text.Json;
 using Dapper;
@@ -54,39 +55,13 @@ public static class ExpenseEndpoints
         IOptions<HttpJsonOptions> jsonOptions)
     {
         // 1. 不需要查資料庫的格式驗證
-        var errors = new Dictionary<string, string[]>();
-        var occurredTz = request.OccurredTz?.Trim();
-        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        var participantIds = request.ParticipantIds ?? [];
-
-        if (request.OpId is null || request.OpId == Guid.Empty)
-            errors["opId"] = ["opId 必填（由客戶端產生的 UUID）"];
-        if (request.PayerId is null || request.PayerId == Guid.Empty)
-            errors["payerId"] = ["payerId 必填"];
-        if (request.Amount is null or <= 0)
-            errors["amount"] = ["amount 必須是正整數（群組幣別的最小單位）"];
-        if (participantIds.Count == 0)
-            errors["participantIds"] = ["至少需要一位參與者"];
-        else if (participantIds.Distinct().Count() != participantIds.Count)
-            errors["participantIds"] = ["參與者不可重複"];
-        if (request.ReceiptId == Guid.Empty)
-            errors["receiptId"] = ["receiptId 不可為空 UUID；沒有收據請省略這個欄位"];
-        if (description is { Length: > MaxDescriptionLength })
-            errors["description"] = [$"說明最多 {MaxDescriptionLength} 字"];
-        if (occurredTz is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(occurredTz, out _))
-            errors["occurredTz"] = ["occurredTz 必須是有效的 IANA 時區，例如 Asia/Taipei"];
+        var (input, errors) = ValidateContent(request);
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
-        var opId = request.OpId!.Value;
-        var payerId = request.PayerId!.Value;
-        var amount = request.Amount!.Value;
-
-        // 2. 正規化請求內容並算出雜湊。「同內容」的定義就在這裡：
-        //    參與者排序後比較（順序不同視為同內容）、時間換成 UTC、預設值還沒套用前的樣子。
-        var occurredAtInput = request.OccurredAt is { } oa ? OpLog.TruncateToMicroseconds(oa) : (DateTimeOffset?)null;
-        var receiptId = request.ReceiptId;
-        var payload = BuildPayload(groupId, payerId, amount, participantIds, occurredAtInput, occurredTz, receiptId, description);
+        // 2. 正規化請求內容並算出雜湊，用來判斷重送的是不是同內容
+        var opId = input.OpId;
+        var payload = input.ToPayload(groupId);
         var payloadHash = OpLog.Hash(payload);
 
         await using var conn = await db.OpenConnectionAsync();
@@ -104,49 +79,17 @@ public static class ExpenseEndpoints
         if (currency is null)
             return Results.Problem(statusCode: 404, title: "找不到群組");
 
-        // 依 id 排序，餘數規則的「member_id 最小」以資料庫的 uuid 排序為準。
-        // FOR KEY SHARE：記帳期間成員不能離開（見 MemberEndpoints.Leave）；多筆費用同時記不會互相擋
-        var members = (await conn.QueryAsync<MemberRow>(
-            "SELECT id, display_name AS DisplayName, left_at IS NOT NULL AS HasLeft FROM group_members WHERE group_id = @groupId ORDER BY id FOR KEY SHARE",
-            new { groupId }, tx)).ToList();
-        var memberIds = members.Select(m => m.Id).ToHashSet();
-
-        if (!memberIds.Contains(payerId))
-            errors["payerId"] = ["付款人不是這個群組的成員"];
-        if (participantIds.Any(p => !memberIds.Contains(p)))
-            errors["participantIds"] = ["有參與者不是這個群組的成員"];
-        if (members.FirstOrDefault(m => m.Id == payerId) is { HasLeft: true } leftPayer)
-            errors["payerId"] = [$"{leftPayer.DisplayName} 已經離開群組"];
-        if (members.Where(m => m.HasLeft && participantIds.Contains(m.Id)).Select(m => m.DisplayName).ToList() is { Count: > 0 } left)
-            errors["participantIds"] = [$"{string.Join("、", left)} 已經離開群組"];
-        if (receiptId is not null && !await conn.ExecuteScalarAsync<bool>(
-                "SELECT EXISTS (SELECT 1 FROM receipts WHERE id = @receiptId AND group_id = @groupId)", new { receiptId, groupId }, tx))
-            errors["receiptId"] = ["找不到這張收據，或收據不屬於這個群組"];
+        var members = await Changes.LockMembers(conn, tx, groupId);
+        errors = await ValidateMembers(conn, tx, groupId, input, members, alreadyIn: []);
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
-        var participantSet = participantIds.ToHashSet();
-        var orderedParticipants = members.Where(m => participantSet.Contains(m.Id)).ToList();
-        var shares = EvenSplit.Split(amount, orderedParticipants.Select(m => m.Id).ToList(), payerId);
-
         // 5. 先在記憶體組好完整回應，連同請求一起寫進 ops（ops 只新增、不回頭更新）
         var receivedAt = OpLog.TruncateToMicroseconds(DateTimeOffset.UtcNow);
-        var expense = new ExpenseResponse(
-            Id: Guid.CreateVersion7(),
-            GroupId: groupId,
-            OpId: opId,
-            PayerId: payerId,
-            Amount: amount,
-            Currency: currency.Trim(),
-            Version: 1,
-            OccurredAt: occurredAtInput ?? receivedAt,
-            OccurredTz: occurredTz ?? DefaultOccurredTz,
-            ReceivedAt: receivedAt,
-            Splits: shares
-                .Select(s => new ExpenseSplitResponse(s.MemberId, members.First(m => m.Id == s.MemberId).DisplayName, s.Share))
-                .ToList(),
-            ReceiptId: receiptId,
-            Description: description);
+        var expense = WithContent(new ExpenseResponse(
+            Id: Guid.CreateVersion7(), GroupId: groupId, OpId: opId, PayerId: input.PayerId, Amount: input.Amount,
+            Currency: currency.Trim(), Version: 1, OccurredAt: receivedAt, OccurredTz: DefaultOccurredTz, ReceivedAt: receivedAt,
+            Splits: []), input, members);
         // 用 ASP.NET 自己的 JSON 設定，輸出格式和其他 API 一致（例如中文不跳脫成 \uXXXX）
         var resultJson = JsonSerializer.Serialize(expense, jsonOptions.Value.SerializerOptions);
 
@@ -173,20 +116,102 @@ public static class ExpenseEndpoints
             },
             tx);
 
-        await conn.ExecuteAsync(
-            "INSERT INTO expense_splits (expense_id, member_id, share) VALUES (@ExpenseId, @MemberId, @Share)",
-            shares.Select(s => new { ExpenseId = expense.Id, s.MemberId, s.Share }),
-            tx);
-
-        // 6. 從資料庫實際寫入的資料再驗一次總和；不相等就丟例外，交易整個回滾
-        var storedSum = await conn.ExecuteScalarAsync<long>(
-            "SELECT COALESCE(SUM(share), 0) FROM expense_splits WHERE expense_id = @Id", new { expense.Id }, tx);
-        if (storedSum != amount)
-            throw new InvalidOperationException($"分攤總和 {storedSum} 不等於金額 {amount}，交易回滾");
-
+        await InsertSplits(conn, tx, expense);
         await tx.CommitAsync();
 
         return Results.Text(resultJson, "application/json; charset=utf-8", Encoding.UTF8, 201);
+    }
+
+    /// <summary>
+    /// 驗證過格式的費用內容。「同內容」的定義在 ToPayload：參與者排序後比較（順序不同視為同內容）、
+    /// 時間換成 UTC、預設值還沒套用前的樣子。
+    /// </summary>
+    internal sealed record Content(Guid OpId, Guid PayerId, long Amount, List<Guid> ParticipantIds,
+        DateTimeOffset? OccurredAt, string? OccurredTz, Guid? ReceiptId, string? Description)
+    {
+        public string ToPayload(Guid groupId) =>
+            BuildPayload(groupId, PayerId, Amount, ParticipantIds, OccurredAt, OccurredTz, ReceiptId, Description);
+    }
+
+    /// <summary>不需要查資料庫的格式驗證。有錯誤時 Content 的內容不能用。</summary>
+    internal static (Content Content, Dictionary<string, string[]> Errors) ValidateContent(CreateExpenseRequest request)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var occurredTz = request.OccurredTz?.Trim();
+        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        var participantIds = request.ParticipantIds ?? [];
+
+        if (request.OpId is null || request.OpId == Guid.Empty)
+            errors["opId"] = ["opId 必填（由客戶端產生的 UUID）"];
+        if (request.PayerId is null || request.PayerId == Guid.Empty)
+            errors["payerId"] = ["payerId 必填"];
+        if (request.Amount is null or <= 0)
+            errors["amount"] = ["amount 必須是正整數（群組幣別的最小單位）"];
+        if (participantIds.Count == 0)
+            errors["participantIds"] = ["至少需要一位參與者"];
+        else if (participantIds.Distinct().Count() != participantIds.Count)
+            errors["participantIds"] = ["參與者不可重複"];
+        if (request.ReceiptId == Guid.Empty)
+            errors["receiptId"] = ["receiptId 不可為空 UUID；沒有收據請省略這個欄位"];
+        if (description is { Length: > MaxDescriptionLength })
+            errors["description"] = [$"說明最多 {MaxDescriptionLength} 字"];
+        if (occurredTz is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(occurredTz, out _))
+            errors["occurredTz"] = ["occurredTz 必須是有效的 IANA 時區，例如 Asia/Taipei"];
+
+        return (new Content(request.OpId.GetValueOrDefault(), request.PayerId.GetValueOrDefault(), request.Amount.GetValueOrDefault(), participantIds,
+            request.OccurredAt is { } at ? OpLog.TruncateToMicroseconds(at) : null, occurredTz, request.ReceiptId, description), errors);
+    }
+
+    /// <summary>付款人、參與者、收據都要屬於這個群組，而且人還沒離開。alreadyIn：修改時原本就在這筆費用裡的人，離開了也可以留著。</summary>
+    internal static async Task<Dictionary<string, string[]>> ValidateMembers(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId,
+        Content input, List<OpMember> members, HashSet<Guid> alreadyIn)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var memberIds = members.Select(m => m.Id).ToHashSet();
+        var gone = members.Where(m => m.HasLeft && !alreadyIn.Contains(m.Id)).ToList();
+
+        if (!memberIds.Contains(input.PayerId))
+            errors["payerId"] = ["付款人不是這個群組的成員"];
+        if (input.ParticipantIds.Any(p => !memberIds.Contains(p)))
+            errors["participantIds"] = ["有參與者不是這個群組的成員"];
+        if (gone.FirstOrDefault(m => m.Id == input.PayerId) is { } leftPayer)
+            errors["payerId"] = [$"{leftPayer.DisplayName} 已經離開群組"];
+        if (gone.Where(m => input.ParticipantIds.Contains(m.Id)).Select(m => m.DisplayName).ToList() is { Count: > 0 } left)
+            errors["participantIds"] = [$"{string.Join("、", left)} 已經離開群組"];
+        if (input.ReceiptId is { } receiptId && !await conn.ExecuteScalarAsync<bool>(
+                "SELECT EXISTS (SELECT 1 FROM receipts WHERE id = @receiptId AND group_id = @groupId)", new { receiptId, groupId }, tx))
+            errors["receiptId"] = ["找不到這張收據，或收據不屬於這個群組"];
+        return errors;
+    }
+
+    /// <summary>換上新的內容並重新平均分攤。沒帶時間、時區時保留 expense 原本的。</summary>
+    internal static ExpenseResponse WithContent(ExpenseResponse expense, Content input, List<OpMember> members)
+    {
+        var names = members.ToDictionary(m => m.Id, m => m.DisplayName);
+        var participants = input.ParticipantIds.ToHashSet();
+        var shares = EvenSplit.Split(input.Amount, members.Where(m => participants.Contains(m.Id)).Select(m => m.Id).ToList(), input.PayerId);
+        return expense with
+        {
+            PayerId = input.PayerId,
+            Amount = input.Amount,
+            OccurredAt = input.OccurredAt ?? expense.OccurredAt,
+            OccurredTz = input.OccurredTz ?? expense.OccurredTz,
+            Splits = shares.Select(s => new ExpenseSplitResponse(s.MemberId, names[s.MemberId], s.Share)).ToList(),
+            ReceiptId = input.ReceiptId,
+            Description = input.Description,
+        };
+    }
+
+    /// <summary>寫入分攤，再從資料庫實際寫入的資料驗一次總和；不相等就丟例外，交易整個回滾。</summary>
+    internal static async Task InsertSplits(NpgsqlConnection conn, NpgsqlTransaction tx, ExpenseResponse expense)
+    {
+        await conn.ExecuteAsync(
+            "INSERT INTO expense_splits (expense_id, member_id, share) VALUES (@ExpenseId, @MemberId, @Share)",
+            expense.Splits.Select(s => new { ExpenseId = expense.Id, s.MemberId, s.Share }), tx);
+        var storedSum = await conn.ExecuteScalarAsync<long>(
+            "SELECT COALESCE(SUM(share), 0) FROM expense_splits WHERE expense_id = @Id", new { expense.Id }, tx);
+        if (storedSum != expense.Amount)
+            throw new InvalidOperationException($"分攤總和 {storedSum} 不等於金額 {expense.Amount}，交易回滾");
     }
 
     /// <summary>
@@ -199,30 +224,31 @@ public static class ExpenseEndpoints
         var take = Math.Clamp(limit ?? 50, 1, 200);
 
         await using var conn = await db.OpenConnectionAsync();
-        var currency = await conn.QuerySingleOrDefaultAsync<string>(
-            "SELECT currency FROM groups WHERE id = @groupId", new { groupId });
-        if (currency is null)
-            return Results.Problem(statusCode: 404, title: "找不到群組");
+        // 費用和分攤分兩次查，要看到同一份快照：不然中間有人改了金額，會拿到舊的金額配新的分攤
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead);
 
         // 游標那一筆就算已經被刪除也照樣能用（列還在，只是有 deleted_at）
         if (before is not null && !await conn.ExecuteScalarAsync<bool>(
-                "SELECT EXISTS (SELECT 1 FROM expenses WHERE id = @before AND group_id = @groupId)", new { before, groupId }))
+                "SELECT EXISTS (SELECT 1 FROM expenses WHERE id = @before AND group_id = @groupId)", new { before, groupId }, tx))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["before"] = ["這個群組沒有這筆費用"] });
 
         var rows = (await conn.QueryAsync<ExpenseRow>(
-            """
-            SELECT e.id, e.op_id AS OpId, e.payer_id AS PayerId, e.amount, e.version,
-                   e.occurred_at AS OccurredAt, e.occurred_tz AS OccurredTz, e.received_at AS ReceivedAt,
-                   e.receipt_id AS ReceiptId, e.description
-            FROM expenses e
+            $"""
+            {ExpenseRow.Select}
             WHERE e.group_id = @groupId AND e.deleted_at IS NULL
               AND (@before::uuid IS NULL
                    OR (e.occurred_at, e.id) < (SELECT b.occurred_at, b.id FROM expenses b WHERE b.id = @before))
             ORDER BY e.occurred_at DESC, e.id DESC
             LIMIT @take
             """,
-            new { groupId, before, take })).ToList();
+            new { groupId, before, take }, tx)).ToList();
+        return Results.Ok(await WithSplits(conn, tx, groupId, rows));
+    }
 
+    /// <summary>補上每筆費用的分攤和幣別。</summary>
+    internal static async Task<List<ExpenseResponse>> WithSplits(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId, List<ExpenseRow> rows)
+    {
+        var currency = await conn.QuerySingleAsync<string>("SELECT currency FROM groups WHERE id = @groupId", new { groupId }, tx);
         // 分攤一次查完，不要每筆費用查一次；順序和新增費用的回應一樣（member_id 由小到大）
         var splits = (await conn.QueryAsync<SplitRow>(
             """
@@ -231,19 +257,26 @@ public static class ExpenseEndpoints
             WHERE s.expense_id = ANY(@ids)
             ORDER BY s.member_id
             """,
-            new { ids = rows.Select(r => r.Id).ToArray() }))
+            new { ids = rows.Select(r => r.Id).ToArray() }, tx))
             .ToLookup(s => s.ExpenseId, s => new ExpenseSplitResponse(s.MemberId, s.DisplayName, s.Share));
 
-        return Results.Ok(rows.Select(r => new ExpenseResponse(
+        return rows.Select(r => new ExpenseResponse(
             r.Id, groupId, r.OpId, r.PayerId, r.Amount, currency.Trim(), r.Version,
-            r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description)));
+            r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description, r.DeletedAt)).ToList();
     }
 
-    private sealed record ExpenseRow(
+    internal sealed record ExpenseRow(
         Guid Id, Guid OpId, Guid PayerId, long Amount, int Version,
-        DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description);
+        DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description, DateTime? DeletedAt)
+    {
+        public const string Select =
+            """
+            SELECT e.id, e.op_id AS OpId, e.payer_id AS PayerId, e.amount, e.version,
+                   e.occurred_at AS OccurredAt, e.occurred_tz AS OccurredTz, e.received_at AS ReceivedAt,
+                   e.receipt_id AS ReceiptId, e.description, e.deleted_at AS DeletedAt
+            FROM expenses e
+            """;
+    }
 
     private sealed record SplitRow(Guid ExpenseId, Guid MemberId, string DisplayName, long Share);
-
-    private sealed record MemberRow(Guid Id, string DisplayName, bool HasLeft);
 }
