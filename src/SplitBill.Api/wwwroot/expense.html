@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>SplitBill 分帳</title>
+  <!-- 舊的新增費用頁，已經併入首頁。留著是為了讓舊書籤（expense.html?group=…）還能用 -->
+  <script>
+    const group = new URLSearchParams(location.search).get('group');
+    location.replace(group ? `./#/groups/${encodeURIComponent(group)}` : './');
+  </script>
+</head>
+<body><p>新增費用已經移到<a href="./">首頁</a>。</p></body>
+</html>

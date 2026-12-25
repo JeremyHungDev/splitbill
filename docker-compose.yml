@@ -32,7 +32,7 @@ services:
       Ollama__BaseUrl: "http://host.docker.internal:11434"
       Ollama__Model: "qwen3-vl:8b-instruct-q8_0"
     ports:
-      - "8080:8080"
+      - "8090:8080"
     depends_on:
       db:
         condition: service_healthy
