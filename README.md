@@ -3,8 +3,10 @@
 ## M1 範圍
 - Docker Compose：ASP.NET Core (.NET 11) + PostgreSQL 17
 - 資料表：`groups`、`group_members`（`db/init/001_create_groups.sql`）
-- 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）、`repayments`（`009_create_repayments.sql`）
-- API：`POST /groups`、`GET /groups`（列表 / 搜尋）、`GET /groups/{id}`
+- 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）、`repayments`（`009_create_repayments.sql`）、`people` / `sessions` / `login_links`（`010_identity.sql`）
+- 身分：不用帳號密碼，見下面「登入與邀請朋友」。除了邀請和登入連結，所有 API 都要有身分，而且只能存取自己參加的群組（不是成員一律回 404）
+- API：`POST /groups`（`members` 第一位是建立者本人）、`GET /groups`（自己的群組，列表 / 搜尋）、`GET /groups/{id}`
+- API：`GET /groups/{id}/invite`、`POST /groups/{id}/invite/reset`、`GET /invites/{token}`、`POST /invites/{token}/accept`、`POST /groups/{id}/members/{mid}/release`、`GET /me`、`POST /me/login-links`、`POST /login`
 - API：`POST /groups/{id}/members`（新增成員）、`POST …/members/{mid}/leave`（離開，淨額為 0 才可以，否則 409）、`POST …/members/{mid}/rejoin`（重新加入）
 - API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）、`GET /groups/{id}/expenses`（費用列表，新到舊；`limit` 預設 50，下一頁用 `before` 帶上一頁最後一筆的 id）
 - API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 還款 / 淨額，加上結算清單；淨額總和必為 0）
@@ -23,7 +25,20 @@ docker compose up -d --build
 # 使用者介面: http://localhost:8090（進入群組 → 新增費用，可以拍收據自動帶入）
 # API 測試頁（Scalar）: http://localhost:8090/scalar   OpenAPI: http://localhost:8090/openapi/v1.json
 ```
-用 VS Code 打開 `src/SplitBill.Api/SplitBill.Api.http` 就能直接送請求（需要 REST Client 或 C# Dev Kit）。
+用 VS Code 打開 `src/SplitBill.Api/SplitBill.Api.http` 就能直接送請求（REST Client 會記住登入的 cookie）。
+
+## 登入與邀請朋友
+第一次使用（或自己的裝置都認不得時），在這台電腦執行，會印出只能用一次的登入連結，15 分鐘內有效：
+```bash
+docker compose exec api dotnet SplitBill.Api.dll login-link
+```
+- 建立群組後，到「成員」分頁複製邀請連結傳給朋友。朋友打開後選自己的名字（或輸入新名字）就加入，那台裝置會記住身分。
+- 拿到邀請連結的人都能加入。建立者可以重設連結；移除已經加入的人時會自動重設。
+- 換手機或多一台裝置：在原本的裝置到「總覽」產生登入連結。原本的裝置不在手邊時，請建立者在「成員」分頁解除身分，再用邀請連結重新選名字。
+- 建立者離開時，由最早加入的成員接手。
+- 連結裡的網址用 `PUBLIC_URL` 設定，寫在 `.env`（不進版控），例如 `PUBLIC_URL=http://192.168.1.10:8090`。`localhost` 和網路位址對瀏覽器是兩個網站，要分別登入；要邀請別人就用網路位址登入。
+- 目前是 http，只適合在家裡的網路使用。
+- 加入身分功能之前建立的群組沒有綁定任何人，不會顯示，資料都還在。
 
 ## 假資料
 ```bash

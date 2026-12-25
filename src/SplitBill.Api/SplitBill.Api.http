@@ -1,7 +1,17 @@
 # 用 docker compose 跑時是 8090；dotnet run 本機跑時改成 http://localhost:5101
 @host = http://localhost:8090
 
-### 建立群組
+### 登入（其他請求都要先登入，REST Client 會記住 cookie）
+# 先執行 docker compose exec api dotnet SplitBill.Api.dll login-link，把 #/login/ 後面那段貼到這裡（只能用一次，不要存進版控）
+POST {{host}}/login
+Content-Type: application/json
+
+{ "token": "" }
+
+### 目前是誰
+GET {{host}}/me
+
+### 建立群組（members 第一位是自己）
 # @name createGroup
 POST {{host}}/groups
 Content-Type: application/json
@@ -40,7 +50,17 @@ POST {{host}}/groups/{{createGroup.response.body.$.id}}/members/{{createGroup.re
 ### 重新加入
 POST {{host}}/groups/{{createGroup.response.body.$.id}}/members/{{createGroup.response.body.$.members[2].id}}/rejoin
 
-### 群組列表（新建的在前，預設 50 筆，最多 200）
+### 邀請連結的 token
+# @name invite
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/invite
+
+### 邀請連結的內容（不用登入；members 是還沒有人選的名字）
+GET {{host}}/invites/{{invite.response.body.$.token}}
+
+### 重設邀請連結（建立者才可以，否則 403）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/invite/reset
+
+### 自己的群組列表（新建的在前，預設 50 筆，最多 200）
 GET {{host}}/groups?limit=5
 Accept: application/json
 

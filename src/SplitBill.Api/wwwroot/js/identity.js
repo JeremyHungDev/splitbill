@@ -1,0 +1,144 @@
+// 身分：邀請連結、登入連結、還沒加入時的畫面。
+// 連結的 token 放在 # 後面，不會送到伺服器的 log；要按下按鈕才會生效，通訊軟體預先抓連結也不會用掉它。
+import * as api from './api.js';
+import { icon } from './icons.js';
+import { $, esc, openDialog } from './ui.js';
+
+const linkTo = (query, hash) => `${location.origin}${location.pathname}${query}${hash}`;
+// openExternalBrowser：LINE 會改用手機的瀏覽器開。身分存在瀏覽器裡，用 LINE 內建的開，之後在 Safari / Chrome 就認不得
+export const inviteUrl = (token) => linkTo('?openExternalBrowser=1', `#/join/${token}`);
+const loginUrl = (token) => linkTo('?openExternalBrowser=1', `#/login/${token}`);
+const onlyThisComputer = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
+/** 換到別的頁面，順便拿掉網址上的連結參數和 token */
+function goTo(hash, route) {
+  history.replaceState(null, '', location.pathname + hash);
+  return route();
+}
+
+// ---------- 連結欄位（複製 / 分享） ----------
+
+export const linkField = (url, label) => `
+  <div class="link-field">
+    <input readonly value="${esc(url)}" aria-label="${label}">
+    <button type="button" class="btn btn-secondary btn-icon" data-copy data-tip="複製連結" aria-label="複製連結">${icon('copy')}</button>
+    ${navigator.share ? `<button type="button" class="btn btn-secondary btn-icon tip-end" data-share-link data-tip="分享" aria-label="分享">${icon('share')}</button>` : ''}
+    <span class="small status-text" role="status"></span>
+  </div>
+  ${onlyThisComputer ? `<p class="small warn-text">你現在用 ${esc(location.hostname)} 開啟，這個連結只有這台電腦打得開。要在其他裝置打開，請改用這台電腦的網路位址登入，再從那裡複製。</p>` : ''}`;
+
+export function bindLinkField(root) {
+  const input = $('.link-field input', root);
+  const status = $('.link-field .status-text', root);
+  input.addEventListener('focus', () => input.select());
+  $('[data-copy]', root).addEventListener('click', async () => {
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch {
+      // navigator.clipboard 只在 https / localhost 才有；手機用 http://區網IP 開時改用舊的方法
+      input.select();
+      copied = document.execCommand('copy');
+    }
+    status.textContent = copied ? '已複製' : '請長按連結自己複製';
+  });
+  $('[data-share-link]', root)?.addEventListener('click', () => navigator.share({ url: input.value }).catch(() => {}));   // 使用者取消分享也會丟例外
+}
+
+// ---------- 頁面 ----------
+
+function page(title, body) {
+  document.title = `${title} · SplitBill`;
+  $('#sidebar').innerHTML = '';
+  $('#aside').innerHTML = '';
+  $('#main').innerHTML = `<div class="identity-page"><h1>${esc(title)}</h1>${body}<p class="field-error" id="identity-error" role="alert"></p></div>`;
+}
+
+const showError = (err) => {
+  if (!(err instanceof api.ApiError)) throw err;
+  $('#identity-error').textContent = err.errors.displayName?.join('；') ?? err.message;
+};
+
+export function renderSignedOut() {
+  page('需要邀請連結', `
+    <p>請打開朋友傳給你的邀請連結，選好你的名字就能開始用。</p>
+    <p class="muted">之前用過、但這台裝置認不得你：在原本的裝置打開 SplitBill，到「總覽」產生登入連結。原本的裝置不在手邊時，請建立群組的人幫你解除身分，再用邀請連結重新選名字。</p>`);
+}
+
+export async function renderJoin(token, isCurrent, route) {
+  const invite = await api.getInvite(token).catch((err) => {
+    if (err.status !== 404) throw err;
+    return null;
+  });
+  if (!isCurrent()) return;
+  if (!invite) return page('邀請連結無效', '<p>連結不完整，或已經重設。請朋友再傳一次。</p><p><a href="#/">回到總覽</a></p>');
+  if (invite.myStatus === 'active') return goTo(`#/groups/${invite.groupId}`, route);
+  if (invite.myStatus === 'left') return page(invite.groupName, '<p>你離開過這個群組。請群組裡的人到「成員」按重新加入，你就能再看到它。</p><p><a href="#/">回到總覽</a></p>');
+
+  page(`加入「${invite.groupName}」`, `
+    ${invite.members.length ? `
+      <p>你是誰？</p>
+      <div class="name-choices">${invite.members.map((m) => `<button type="button" class="btn btn-secondary" data-member="${m.id}">${esc(m.displayName)}</button>`).join('')}</div>
+      <p class="muted">上面沒有你的名字：</p>` : '<p>輸入你的名字：</p>'}
+    <form class="add-member" id="join-form">
+      <input name="displayName" maxlength="50" placeholder="你的名字" aria-label="你的名字" autocomplete="off" required>
+      <button type="submit" class="btn btn-primary btn-icon tip-end" data-tip="加入" aria-label="加入">${icon('check')}</button>
+    </form>
+    <p class="muted small">這台裝置會記住你是誰，之後直接打開網站就可以。</p>`);
+
+  const buttons = [...document.querySelectorAll('.identity-page button')];
+  const accept = async (who) => {
+    buttons.forEach((b) => (b.disabled = true));
+    $('#identity-error').textContent = '';
+    try {
+      const { groupId } = await api.acceptInvite(token, who);
+      await goTo(`#/groups/${groupId}`, route);
+    } catch (err) {
+      buttons.forEach((b) => (b.disabled = false));
+      showError(err);
+    }
+  };
+  for (const button of document.querySelectorAll('[data-member]')) button.addEventListener('click', () => accept({ memberId: button.dataset.member }));
+  $('#join-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    accept({ displayName: ev.target.elements.displayName.value });
+  });
+}
+
+export async function renderLogin(token, isCurrent, route) {
+  const me = await api.getMe();
+  if (!isCurrent()) return;
+  page('在這台裝置登入', `
+    <p>登入後，這台裝置會看到同一個人的所有群組。</p>
+    ${me.signedIn ? `<p class="warn-text">這台裝置已經有身分${me.displayName ? `（${esc(me.displayName)}）` : ''}，登入後會換掉。如果那是另一個身分，它的群組在這台裝置上就看不到了。</p>` : ''}
+    <p><button type="button" class="btn btn-primary" id="login">${icon('check')}登入</button></p>`);
+  $('#login').addEventListener('click', async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await api.login(token);
+      await goTo('#/', route);
+    } catch (err) {
+      showError(err);   // 連結只能用一次，失敗就要重新產生，所以按鈕不用恢復
+    }
+  });
+}
+
+/** 總覽的「在其他裝置使用」 */
+export async function openLoginLinkDialog() {
+  let body;
+  try {
+    body = `
+      <p>在另一台裝置打開這個連結，就會是同一個你。只能用一次，15 分鐘內有效。</p>
+      ${linkField(loginUrl((await api.createLoginLink()).token), '登入連結')}
+      <p class="small warn-text">不要傳給別人：拿到的人會看到你所有的群組。</p>`;
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;
+    body = `<p class="field-error">沒有產生成功：${esc(err.message)}</p>`;
+  }
+  const form = openDialog(`
+    <form method="dialog" class="form">
+      <header class="dialog-head"><h2>在其他裝置使用</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
+      ${body}
+    </form>`, () => true);
+  if ($('.link-field', form)) bindLinkField(form);
+}

@@ -9,7 +9,7 @@ const once = sendOnce('repayment');
 /** suggestion：{ fromMemberId, toMemberId, amount }，沒有就是空白表單。onRecorded：記好後呼叫 */
 export function openRepayDialog(group, suggestion, onRecorded) {
   const members = activeMembers(group);
-  const from = suggestion?.fromMemberId ?? members[0].id;
+  const from = suggestion?.fromMemberId ?? group.myMemberId;
   const to = suggestion?.toMemberId ?? members.find((m) => m.id !== from)?.id;
   const options = (selected) => members.map((m) => `<option value="${m.id}" ${m.id === selected ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('');
 

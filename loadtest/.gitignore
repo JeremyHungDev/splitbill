@@ -1,3 +1,5 @@
 # 依資料庫內容產生的檔案（UUID 每次灌假資料都不同）
 k6/groups.json
+# 壓測用的登入 cookie
+k6/session.json
 results/warmup.json

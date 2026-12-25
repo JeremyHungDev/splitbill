@@ -17,6 +17,7 @@ const BASE_URL = __ENV.BASE_URL || "http://api:8080";
 const MODE = __ENV.MODE || "mixed";
 const VUS = Number(__ENV.VUS || 32);
 const groups = JSON.parse(open("./groups.json"));
+const { cookie } = JSON.parse(open("./session.json"));   // 壓測用的身分，由 export-groups.sh 產生
 const normal = groups.filter(g => !g.heavy);
 const heavy = groups.filter(g => g.heavy);
 const ACTIVE = (__ENV.ONLY || "create,balance_normal,balance_heavy").split(",").map(x => x.trim());
@@ -107,13 +108,13 @@ export function createExpense() {
 
 function post(groupId, body, name) {
   return http.post(`${BASE_URL}/groups/${groupId}/expenses`, body, {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Cookie: cookie },
     tags: { name },
   });
 }
 
 function balance(g, name) {
-  const r = http.get(`${BASE_URL}/groups/${g.id}/balances`, { tags: { name } });
+  const r = http.get(`${BASE_URL}/groups/${g.id}/balances`, { headers: { Cookie: cookie }, tags: { name } });
   check(r, {
     "balance 200": x => x.status === 200,
     "net sum 0": x => x.status === 200 && x.json("members").reduce((a, m) => a + m.net, 0) === 0,

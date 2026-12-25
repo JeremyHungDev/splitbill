@@ -3,6 +3,7 @@ using Scalar.AspNetCore;
 using SplitBill.Api.Balances;
 using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
+using SplitBill.Api.Identity;
 using SplitBill.Api.Receipts;
 using SplitBill.Api.Repayments;
 
@@ -20,10 +21,15 @@ builder.Services.AddHttpClient<ReceiptTextReader>(client => client.Timeout = Tim
 
 var app = builder.Build();
 
+// 指令：在架站的電腦上產生登入連結（見 README），印出來就結束，不啟動網站
+if (args is ["login-link", ..])
+    return await LoginLinks.RunCommand(args, app.Services.GetRequiredService<NpgsqlDataSource>(),
+        app.Configuration["PublicUrl"] ?? "http://localhost:8090");
+
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
-    app.MapScalarApiReference(); // API 測試頁：/scalar
+    app.MapOpenApi().AllowAnonymous();
+    app.MapScalarApiReference().AllowAnonymous(); // API 測試頁：/scalar
 }
 
 // 使用者介面（wwwroot）：靜態檔案，由瀏覽器直接呼叫下面的 API
@@ -35,6 +41,12 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
 });
 
+// 靜態檔案不需要身分；下面所有 API 都要（預設拒絕，見 AccessMiddleware）
+app.UseRouting();
+app.UseMiddleware<AccessMiddleware>();
+
+app.MapIdentityEndpoints();
+app.MapInviteEndpoints();
 app.MapGroupEndpoints();
 app.MapMemberEndpoints();
 app.MapExpenseEndpoints();
@@ -43,3 +55,4 @@ app.MapRepaymentEndpoints();
 app.MapReceiptEndpoints();
 
 app.Run();
+return 0;

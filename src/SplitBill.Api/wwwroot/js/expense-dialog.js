@@ -372,7 +372,7 @@ function formHtml(group) {
       </div>
       <div class="row">
         <label>付款人
-          <select name="payerId">${members.map((m) => `<option value="${m.id}">${esc(m.displayName)}</option>`).join('')}</select>
+          <select name="payerId">${members.map((m) => `<option value="${m.id}" ${m.id === group.myMemberId ? 'selected' : ''}>${esc(m.displayName)}</option>`).join('')}</select>
           <span class="field-error" data-error="payerId"></span>
         </label>
         <label>消費時間

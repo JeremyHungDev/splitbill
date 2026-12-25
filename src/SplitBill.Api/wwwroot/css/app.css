@@ -291,6 +291,26 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .member-list .name { font-weight: 600; overflow-wrap: anywhere; }
 .member-list .icon-btn { margin-left: auto; }
 
+.member-actions { margin-left: auto; display: flex; gap: 4px; flex: none; }
+.tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+
+/* ---------- 邀請、登入 ---------- */
+
+.invite { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.invite h3 { font-size: .95rem; }
+.invite p { margin: 4px 0 8px; }
+.invite .invite-reset { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 8px 0 0; }
+.link-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.link-field input { flex: 1; min-width: 0; color: var(--muted); font-size: .85rem; }
+.link-field .status-text { flex-basis: 100%; color: var(--brand-dark); }
+.link-field .status-text:empty { display: none; }
+.warn-text { color: var(--orange-dark); }
+.identity-page { max-width: 460px; margin: 0 auto; padding: 40px 20px; }
+.identity-page h1 { font-size: 1.4rem; margin-bottom: 12px; overflow-wrap: anywhere; }
+.identity-page .add-member { padding: 0; border: 0; }
+.name-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.name-choices .btn { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
 /* ---------- 結算 ---------- */
 
 .lead { padding: 16px 20px 0; margin: 0; }
