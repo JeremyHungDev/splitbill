@@ -11,7 +11,7 @@
 //   * 存在 sessionStorage，重新整理頁面後填一樣的內容重送也是同一個 opId。
 import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
-import { $, esc, money, currencySymbol, avatar, browserTz, dialog, openDialog } from './ui.js';
+import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, dialog, openDialog } from './ui.js';
 
 const PENDING_KEY = 'splitbill.pendingOp';
 const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
@@ -382,6 +382,7 @@ export function openExpenseDialog(group, onRecorded) {
 const TIME_HINT = '留空 = 儲存的時間';
 
 function formHtml(group) {
+  const members = activeMembers(group);
   // 檔案 input 包在 label 裡、用 sr-only 藏起來（不是 display:none），手機瀏覽器才一定會開選擇器
   return `
     <form method="dialog" class="form">
@@ -409,7 +410,7 @@ function formHtml(group) {
       </div>
       <div class="row">
         <label>付款人
-          <select name="payerId">${group.members.map((m) => `<option value="${m.id}">${esc(m.displayName)}</option>`).join('')}</select>
+          <select name="payerId">${members.map((m) => `<option value="${m.id}">${esc(m.displayName)}</option>`).join('')}</select>
           <span class="field-error" data-error="payerId"></span>
         </label>
         <label>消費時間
@@ -421,7 +422,7 @@ function formHtml(group) {
       <fieldset>
         <legend>平均分攤給 <button type="button" class="icon-btn icon-btn-sm" data-action="toggle-all" data-tip="全選 / 全不選" aria-label="全選 / 全不選">${icon('list-checks')}</button></legend>
         <div class="participants">
-          ${group.members.map((m) => `
+          ${members.map((m) => `
             <label class="check"><input type="checkbox" name="participantIds" value="${m.id}" checked>${avatar(m.displayName, 'sm')}<span>${esc(m.displayName)}</span><span class="share" data-share="${m.id}"></span></label>`).join('')}
         </div>
         <span class="field-error" data-error="participantIds"></span>

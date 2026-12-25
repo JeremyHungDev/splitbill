@@ -1,6 +1,6 @@
 import * as api from './api.js';
 import { icon } from './icons.js';
-import { $, esc, money, avatar, dialog, openDialog, ICON_RECEIPT } from './ui.js';
+import { $, esc, money, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 
 const SIDEBAR_GROUPS = 20;
@@ -24,6 +24,7 @@ function balanceLabel(net, currency) {
 // #/                    總覽
 // #/groups/{id}         群組：費用列表
 // #/groups/{id}/settle  群組：結算
+// #/groups/{id}/members 群組：成員
 
 // 每次換頁加一。資料回來時如果已經換到別頁，就不要再畫（不然慢的回應會蓋掉新的畫面）
 let visit = 0;
@@ -33,14 +34,15 @@ let justRecorded = null;   // 剛記好的費用：列表畫好後捲到那一�
 async function route() {
   const current = ++visit;
   const isCurrent = () => current === visit;
-  const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle)?$/);
+  const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle|\/members)?$/);
   try {
     const [groups, group] = await Promise.all([api.listGroups({ limit: SIDEBAR_GROUPS }), m && api.getGroup(m[1])]);
     if (!isCurrent()) return;
     openGroup = group;
     renderSidebar(groups, group);
     if (!group) renderDashboard();
-    else if (m[2]) await renderSettle(group, isCurrent);
+    else if (m[2] === '/settle') await renderSettle(group, isCurrent);
+    else if (m[2] === '/members') await renderMembers(group, isCurrent);
     else await renderGroup(group, isCurrent);
   } catch (err) {
     if (!(err instanceof api.ApiError)) throw err;
@@ -129,9 +131,9 @@ async function loadGroupCards(q) {
           <a class="group-card" href="#/groups/${b.groupId}">
             <div class="group-card-head">
               <h2>${esc(groups[i].name)}</h2>
-              <span class="muted">${b.members.length} 位成員 · ${b.expenseCount} 筆</span>
+              <span class="muted">${b.members.filter((m) => !m.leftAt).length} 位成員 · ${b.expenseCount} 筆</span>
             </div>
-            <div class="avatars">${b.members.map((m) => avatar(m.displayName, 'sm')).join('')}</div>
+            <div class="avatars">${b.members.filter((m) => !m.leftAt).map((m) => avatar(m.displayName, 'sm')).join('')}</div>
             <div class="group-card-foot">
               <span>總支出 <strong>${money(b.totalAmount, b.currency)}</strong></span>
               ${b.settlements.length ? `<span class="neg">${b.settlements.length} 筆待結算</span>` : '<span class="pos">已結清</span>'}
@@ -169,7 +171,7 @@ async function renderGroup(group, isCurrent) {
     <section class="panel">
       <h3>群組餘額</h3>
       <ul class="balances">
-        ${balances.members.map((m) => `
+        ${balances.members.filter((m) => !m.leftAt).map((m) => `
           <li>
             ${avatar(m.displayName)}
             <div>
@@ -234,7 +236,7 @@ function groupHead(group, tab) {
         <span class="group-icon" aria-hidden="true">${esc([...group.name][0])}</span>
         <div>
           <h1>${esc(group.name)}</h1>
-          <div class="muted small">${group.members.map((m) => esc(m.displayName)).join('、')}</div>
+          <div class="muted small">${activeMembers(group).map((m) => esc(m.displayName)).join('、')}</div>
         </div>
       </div>
       <div class="actions">
@@ -245,6 +247,7 @@ function groupHead(group, tab) {
     <div class="tabs" role="tablist">
       <a role="tab" href="#/groups/${group.id}" aria-selected="${tab === 'expenses'}">費用</a>
       <a role="tab" href="#/groups/${group.id}/settle" aria-selected="${tab === 'settle'}">結算</a>
+      <a role="tab" href="#/groups/${group.id}/members" aria-selected="${tab === 'members'}">成員</a>
     </div>
   `;
 }
@@ -296,7 +299,7 @@ async function renderSettle(group, isCurrent) {
     ${groupHead(group, 'settle')}
     ${balances.settlements.length === 0 ? `
       <div class="empty"><h2>大家都結清了</h2><p class="muted">沒有需要轉帳的款項。</p></div>` : `
-      <p class="muted lead">照下面的轉帳付清，所有人的餘額就會歸零（最多 ${group.members.length - 1} 筆）。</p>
+      <p class="muted lead">照下面的轉帳付清，所有人的餘額就會歸零。</p>
       <ul class="settlements">
         ${balances.settlements.map((s) => `
           <li>
@@ -316,7 +319,7 @@ async function renderSettle(group, isCurrent) {
       <tbody>
         ${balances.members.map((m) => `
           <tr>
-            <td><span class="cell-name">${avatar(m.displayName, 'sm')}${esc(m.displayName)}</span></td>
+            <td><span class="cell-name">${avatar(m.displayName, 'sm')}${esc(m.displayName)}${m.leftAt ? '<span class="muted small">已離開</span>' : ''}</span></td>
             <td>${money(m.paid, c)}</td>
             <td>${money(m.owed, c)}</td>
             <td>${balanceLabel(m.net, c)}</td>
@@ -331,6 +334,108 @@ async function renderSettle(group, isCurrent) {
       <p class="muted small">全群組淨額加總一定是 0；不是 0 代表資料有問題，後端會直接報錯。</p>
     </section>
   `;
+}
+
+// ---------- 群組：成員 ----------
+
+async function renderMembers(group, isCurrent) {
+  const balances = await api.getBalances(group.id);
+  if (!isCurrent()) return;
+  document.title = `成員 · ${group.name} · SplitBill`;
+  const active = balances.members.filter((m) => !m.leftAt);
+  const left = balances.members.filter((m) => m.leftAt);
+
+  $('#main').innerHTML = `
+    ${groupHead(group, 'members')}
+    <form class="add-member" id="add-member">
+      <input name="displayName" maxlength="50" placeholder="新成員名稱" aria-label="新成員名稱" autocomplete="off" required>
+      <button type="submit" class="btn btn-primary btn-icon tip-end" data-tip="新增成員" aria-label="新增成員">${icon('user-plus')}</button>
+      <p class="field-error" role="alert"></p>
+    </form>
+    <ul class="member-list">
+      ${active.map((m) => `
+        <li>
+          ${avatar(m.displayName)}
+          <div><div class="name">${esc(m.displayName)}</div><div class="small">${balanceLabel(m.net, balances.currency)}</div></div>
+          <button class="icon-btn tip-end" data-leave="${m.memberId}" data-tip="離開群組" aria-label="${esc(m.displayName)} 離開群組">${icon('user-minus')}</button>
+        </li>`).join('')}
+    </ul>
+    ${left.length ? `
+      <h3 class="month">已離開</h3>
+      <ul class="member-list">
+        ${left.map((m) => {
+          const p = dateParts(m.leftAt);
+          return `
+          <li>
+            ${avatar(m.displayName)}
+            <div><div class="name">${esc(m.displayName)}</div><div class="muted small">${p.year}/${p.month}/${p.day} 離開</div></div>
+            <button class="icon-btn tip-end" data-rejoin="${m.memberId}" data-tip="重新加入" aria-label="${esc(m.displayName)} 重新加入">${icon('user-plus')}</button>
+          </li>`;
+        }).join('')}
+      </ul>
+      <p class="field-error list-note" id="rejoin-error" role="alert"></p>` : ''}
+  `;
+  $('#aside').innerHTML = `
+    <section class="panel">
+      <h3>成員變動</h3>
+      <p class="muted small">新成員只分攤加入之後的費用，之前的帳不變。</p>
+      <p class="muted small">結清後才能離開。離開的人不會出現在新費用裡，但舊的帳會保留；之後可以重新加入。</p>
+    </section>
+  `;
+
+  const addForm = $('#add-member');
+  addForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const button = $('button', addForm);
+    const error = $('.field-error', addForm);
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      await api.addMember(group.id, addForm.elements.displayName.value);
+      await route();
+      $('#add-member input')?.focus();   // 常常一次加好幾個人
+    } catch (err) {
+      if (!(err instanceof api.ApiError)) throw err;
+      error.textContent = err.errors.displayName?.join('；') ?? err.message;
+      button.disabled = false;
+    }
+  });
+  for (const button of document.querySelectorAll('[data-leave]')) {
+    button.addEventListener('click', () => confirmLeave(group, active.find((m) => m.memberId === button.dataset.leave), balances.currency));
+  }
+  for (const button of document.querySelectorAll('[data-rejoin]')) {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api.rejoinGroup(group.id, button.dataset.rejoin);
+        await route();
+      } catch (err) {
+        if (!(err instanceof api.ApiError)) throw err;
+        $('#rejoin-error').textContent = err.message;
+        button.disabled = false;
+      }
+    });
+  }
+}
+
+function confirmLeave(group, member, currency) {
+  const settled = member.net === 0;
+  openDialog(`
+    <form method="dialog" class="form">
+      <header class="dialog-head"><h2>${esc(member.displayName)} 離開群組</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
+      ${settled
+        ? '<p>離開後不會再出現在新費用裡，之前的帳會保留。之後可以重新加入。</p>'
+        : `<p>${esc(member.displayName)} 還${balanceLabel(member.net, currency)}，結清後才能離開。</p>`}
+      <p class="field-error" data-error="_form" role="alert"></p>
+      <footer class="dialog-foot">
+        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" data-tip="取消" aria-label="取消">${icon('x')}</button>
+        ${settled ? `<button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="確定離開" aria-label="確定離開">${icon('user-minus')}</button>` : ''}
+      </footer>
+    </form>`,
+    async () => {
+      await api.leaveGroup(group.id, member.memberId);
+      route();
+    });
 }
 
 // ---------- 建立群組 ----------

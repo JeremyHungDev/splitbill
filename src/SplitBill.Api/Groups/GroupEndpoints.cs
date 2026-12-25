@@ -32,7 +32,7 @@ public static class GroupEndpoints
         var rows = await conn.QueryAsync<GroupSummaryRow>(
             """
             SELECT g.id, g.name, g.currency, g.created_at AS CreatedAt,
-                   (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id)::int AS MemberCount,
+                   (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id AND m.left_at IS NULL)::int AS MemberCount,
                    (SELECT COUNT(*) FROM expenses e WHERE e.group_id = g.id AND e.deleted_at IS NULL)::int AS ExpenseCount
             FROM groups g
             WHERE @pattern::text IS NULL OR g.name ILIKE @pattern
@@ -103,16 +103,16 @@ public static class GroupEndpoints
             new { id });
         if (row is null) return null;
 
-        var members = await conn.QueryAsync<GroupMemberResponse>(
+        var members = await conn.QueryAsync<MemberRow>(
             """
-            SELECT id, display_name AS DisplayName
+            SELECT id, display_name AS DisplayName, left_at AS LeftAt
             FROM group_members
             WHERE group_id = @id
             ORDER BY sort_order
             """,
             new { id });
 
-        return new GroupResponse(row.Id, row.Name, row.Currency, row.CreatedAt, members.ToList());
+        return new GroupResponse(row.Id, row.Name, row.Currency, row.CreatedAt, members.Select(m => m.ToResponse()).ToList());
     }
 
     private sealed record GroupSummaryRow(Guid Id, string Name, string Currency, DateTime CreatedAt, int MemberCount, int ExpenseCount);

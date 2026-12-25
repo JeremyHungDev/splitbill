@@ -5,6 +5,7 @@
 - 資料表：`groups`、`group_members`（`db/init/001_create_groups.sql`）
 - 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）
 - API：`POST /groups`、`GET /groups`（列表 / 搜尋）、`GET /groups/{id}`
+- API：`POST /groups/{id}/members`（新增成員）、`POST …/members/{mid}/leave`（離開，淨額為 0 才可以，否則 409）、`POST …/members/{mid}/rejoin`（重新加入）
 - API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）、`GET /groups/{id}/expenses`（費用列表，新到舊；`limit` 預設 50，下一頁用 `before` 帶上一頁最後一筆的 id）
 - API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 淨額，加上結算清單；淨額總和必為 0）
 - API：`POST /groups/{id}/receipts`（上傳收據照片，自動讀電子發票 QR Code；一張照片可以拍好幾張發票，回應的 `invoices` 每張一筆）、`GET …/receipts/{rid}`、`GET …/receipts/{rid}/photo`、`POST …/receipts/{rid}/read-text`（用本機 Ollama 讀照片上的店名、開立時間）、`POST /einvoice/parse`（直接貼 QR 文字）
