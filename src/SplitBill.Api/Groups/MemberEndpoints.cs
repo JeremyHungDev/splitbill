@@ -52,8 +52,8 @@ public static class MemberEndpoints
         await using var tx = await conn.BeginTransactionAsync();
         if (!await LockGroup(conn, tx, groupId)) return GroupNotFound();
 
-        // FOR UPDATE 和新增費用的 FOR KEY SHARE 互斥：正在記的費用會先寫完，下面才算淨額；
-        // 之後才開始記的費用會等這裡結束，然後看到這個人已經離開
+        // FOR UPDATE 和新增費用、還款的 FOR KEY SHARE 互斥：正在記的會先寫完，下面才算淨額；
+        // 之後才開始記的會等這裡結束，然後看到這個人已經離開
         var member = await conn.QuerySingleOrDefaultAsync<MemberRow>(
             $"{SelectMember} WHERE group_id = @groupId AND id = @memberId FOR UPDATE", new { groupId, memberId }, tx);
         if (member is null) return MemberNotFound();
@@ -64,7 +64,9 @@ public static class MemberEndpoints
             SELECT (COALESCE((SELECT SUM(amount) FROM expenses
                               WHERE group_id = @groupId AND payer_id = @memberId AND deleted_at IS NULL), 0)
                   - COALESCE((SELECT SUM(s.share) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
-                              WHERE e.group_id = @groupId AND s.member_id = @memberId AND e.deleted_at IS NULL), 0))::bigint
+                              WHERE e.group_id = @groupId AND s.member_id = @memberId AND e.deleted_at IS NULL), 0)
+                  + COALESCE((SELECT SUM(CASE WHEN from_member_id = @memberId THEN amount ELSE -amount END) FROM repayments
+                              WHERE group_id = @groupId AND @memberId IN (from_member_id, to_member_id)), 0))::bigint
             """,
             new { groupId, memberId }, tx);
         if (net != 0)

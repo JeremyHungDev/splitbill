@@ -49,6 +49,11 @@ export async function createExpense(groupId, expense) {
   return { expense: body, replayed };
 }
 
+/** 還款紀錄，新到舊 */
+export const listRepayments = (groupId, { limit = 50 } = {}) => get(`/groups/${groupId}/repayments?${new URLSearchParams({ limit })}`);
+
+export const createRepayment = async (groupId, repayment) => (await postJson(`/groups/${groupId}/repayments`, repayment)).body;
+
 export const getBalances = (groupId) => get(`/groups/${groupId}/balances`);
 
 /** 上傳收據照片，伺服器會讀 QR Code。同一張照片重傳不會存成兩份 */

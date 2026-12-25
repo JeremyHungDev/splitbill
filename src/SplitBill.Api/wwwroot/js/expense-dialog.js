@@ -2,41 +2,18 @@
 //
 // 收據：上傳後伺服器先讀電子發票 QR Code（金額、日期），再用電腦上的 Ollama 讀店名和時間補上。
 // 一張照片可以有好幾張發票，一張記一筆：送出後對話框留著，自動換下一張。
-//
-// opId 規則：
-//   * 第一次送出時由瀏覽器產生。
-//   * 沒有成功（網路錯誤、伺服器 5xx、沒收到回應）時，內容沒改就沿用同一個 opId 重送；
-//     伺服器會回第一次的結果，不會記成兩筆。
-//   * 內容改了就換新的 opId（同 opId 不同內容，伺服器會回 409）。
-//   * 存在 sessionStorage，重新整理頁面後填一樣的內容重送也是同一個 opId。
 import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
+import { sendOnce } from './send-once.js';
 import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, dialog, openDialog } from './ui.js';
 
-const PENDING_KEY = 'splitbill.pendingOp';
+const once = sendOnce('expense');
 const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
 const RECEIPT_OFFSET = '+08:00';
 const RECEIPT_CURRENCY = 'TWD';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const RECEIPT_HINT = '自動帶入金額、店名、時間；一張照片可以拍好幾張發票';
 const READING = '正在讀店名和時間（電腦上的 AI，第一次可能要一兩分鐘）…';
-
-// crypto.randomUUID 只在 secure context（https 或 localhost）才有；手機用 http://區網IP 開時是 undefined。
-// getRandomValues 沒有這個限制，用它組 UUID v4（RFC 9562）。
-function newUuid() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;   // version 4
-  b[8] = (b[8] & 0x3f) | 0x80;   // variant 10
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-const pendingOp = {
-  load() { try { return JSON.parse(sessionStorage.getItem(PENDING_KEY)); } catch { return null; } },
-  save(op) { sessionStorage.setItem(PENDING_KEY, JSON.stringify(op)); },
-  clear() { sessionStorage.removeItem(PENDING_KEY); },
-};
 
 // 預覽用，規則和後端 EvenSplit 相同：除不盡的餘數給付款人（有參與時），否則給 member_id 最小的參與者。
 // 小寫 UUID 字串的排序和 PostgreSQL 的 uuid 排序一致。
@@ -103,13 +80,12 @@ export function openExpenseDialog(group, onRecorded) {
     };
   }
 
-  const contentKey = (expense) => JSON.stringify({ groupId: group.id, ...expense });
+  const content = (expense) => ({ groupId: group.id, ...expense });
 
   // 每次內容有變就更新：每人分攤預覽、送出按鈕是「儲存」還是「重送」
   function refresh() {
     updateSplitPreview(form, group);
-    const pending = pendingOp.load();
-    const isRetry = !!pending && pending.key === contentKey(readForm());
+    const isRetry = once.isRetry(content(readForm()));
     $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : `時區 ${receipt ? RECEIPT_TZ : browserTz}`;
     const button = $('[data-submit]', form);
     const want = isRetry ? 'retry' : 'check';
@@ -122,27 +98,13 @@ export function openExpenseDialog(group, onRecorded) {
     if (!Number.isInteger(expense.amount) || expense.amount <= 0) throw new api.ApiError(400, '', { amount: ['請輸入正整數金額'] });
     if (expense.participantIds.length === 0) throw new api.ApiError(400, '', { participantIds: ['至少選一位參與者'] });
 
-    const key = contentKey(expense);
-    const pending = pendingOp.load();
-    const opId = pending?.key === key ? pending.opId : newUuid();
-    pendingOp.save({ opId, key });
-
     let recorded;
     try {
-      recorded = (await api.createExpense(group.id, { opId, ...expense })).expense;
+      recorded = await once.send(content(expense), async (opId) => (await api.createExpense(group.id, { opId, ...expense })).expense);
     } catch (err) {
-      if (err.status === 409) {
-        pendingOp.clear();   // 正常流程不會發生：同 opId 已用在別的內容上
-        throw new api.ApiError(409, '這個操作編號已經用在別的內容上，請再按一次儲存。');
-      }
-      if (err.status === 0 || err.status >= 500) {
-        // 不知道伺服器有沒有記錄，保留 opId 讓使用者重送
-        refresh();
-        throw new api.ApiError(err.status, `沒有收到確認（${err.message}），不確定有沒有記錄成功。請按「重送」，不會記成兩筆。`);
-      }
+      refresh();
       throw err;
     }
-    pendingOp.clear();
     onRecorded(recorded);
 
     const next = receipt ? markCurrentInvoiceDone() : -1;

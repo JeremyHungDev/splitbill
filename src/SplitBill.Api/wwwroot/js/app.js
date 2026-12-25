@@ -2,10 +2,12 @@ import * as api from './api.js';
 import { icon } from './icons.js';
 import { $, esc, money, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
+import { openRepayDialog } from './repay-dialog.js';
 
 const SIDEBAR_GROUPS = 20;
 const DASHBOARD_GROUPS = 12;
 const EXPENSES_PER_PAGE = 50;
+const REPAYMENTS_SHOWN = 50;
 
 function dateParts(iso, timeZone) {
   const parts = new Intl.DateTimeFormat('zh-TW', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -290,7 +292,7 @@ function expenseRow(e, p, group, highlight) {
 // ---------- 群組：結算 ----------
 
 async function renderSettle(group, isCurrent) {
-  const balances = await api.getBalances(group.id);
+  const [balances, repayments] = await Promise.all([api.getBalances(group.id), api.listRepayments(group.id, { limit: REPAYMENTS_SHOWN })]);
   if (!isCurrent()) return;
   document.title = `結算 · ${group.name} · SplitBill`;
   const c = balances.currency;
@@ -299,9 +301,9 @@ async function renderSettle(group, isCurrent) {
     ${groupHead(group, 'settle')}
     ${balances.settlements.length === 0 ? `
       <div class="empty"><h2>大家都結清了</h2><p class="muted">沒有需要轉帳的款項。</p></div>` : `
-      <p class="muted lead">照下面的轉帳付清，所有人的餘額就會歸零。</p>
+      <p class="muted lead">照下面的轉帳付清，所有人的餘額就會歸零。付了錢之後，按鈔票圖示記錄還款。</p>
       <ul class="settlements">
-        ${balances.settlements.map((s) => `
+        ${balances.settlements.map((s, i) => `
           <li>
             <span class="party">${avatar(s.fromDisplayName)}<span>${esc(s.fromDisplayName)}</span></span>
             <span class="arrow">
@@ -310,18 +312,28 @@ async function renderSettle(group, isCurrent) {
               <span class="sr-only">付給</span>
             </span>
             <span class="party">${avatar(s.toDisplayName)}<span>${esc(s.toDisplayName)}</span></span>
-            <button class="btn btn-ghost btn-sm btn-icon tip-end" disabled data-tip="記錄還款（後端尚未支援）" aria-label="記錄還款（後端尚未支援）">${icon('banknote')}</button>
+            <button class="btn btn-secondary btn-icon tip-end" data-repay="${i}" data-tip="記錄還款" aria-label="記錄還款：${esc(s.fromDisplayName)} 付給 ${esc(s.toDisplayName)}">${icon('banknote')}</button>
           </li>`).join('')}
       </ul>`}
+    <h3 class="month month-actions">還款紀錄${activeMembers(group).length > 1 ? `<button class="icon-btn icon-btn-sm tip-end" data-repay data-tip="記錄其他還款" aria-label="記錄其他還款">${icon('plus')}</button>` : ''}</h3>
+    ${repayments.length === 0 ? '<p class="muted small list-note repay-empty">還沒有還款紀錄。</p>' : `
+      <ul class="repayments">
+        ${repayments.map((r) => {
+          const p = dateParts(r.createdAt);
+          return `<li><span class="muted small">${p.year}/${p.month}/${p.day}</span><span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span><span class="amount">${money(r.amount, c)}</span></li>`;
+        }).join('')}
+      </ul>
+      ${repayments.length === REPAYMENTS_SHOWN ? `<p class="muted small list-note">只顯示最近 ${REPAYMENTS_SHOWN} 筆。</p>` : ''}`}
     <h3 class="month">每人明細</h3>
     <table class="table">
-      <thead><tr><th>成員</th><th>付出</th><th>應分攤</th><th>淨額</th></tr></thead>
+      <thead><tr><th>成員</th><th>付出</th><th>應分攤</th><th>還款</th><th>淨額</th></tr></thead>
       <tbody>
         ${balances.members.map((m) => `
           <tr>
             <td><span class="cell-name">${avatar(m.displayName, 'sm')}${esc(m.displayName)}${m.leftAt ? '<span class="muted small">已離開</span>' : ''}</span></td>
             <td>${money(m.paid, c)}</td>
             <td>${money(m.owed, c)}</td>
+            <td>${repaidLabel(m, c)}</td>
             <td>${balanceLabel(m.net, c)}</td>
           </tr>`).join('')}
       </tbody>
@@ -330,10 +342,19 @@ async function renderSettle(group, isCurrent) {
   $('#aside').innerHTML = `
     <section class="panel">
       <h3>怎麼算的？</h3>
-      <p class="muted small">每人淨額 = 付出 − 應分攤。欠最多的人先付給被欠最多的人，一方歸零就換下一位。</p>
+      <p class="muted small">每人淨額 = 付出 − 應分攤 + 還給別人的 − 收到的還款。欠最多的人先付給被欠最多的人，一方歸零就換下一位。</p>
       <p class="muted small">全群組淨額加總一定是 0；不是 0 代表資料有問題，後端會直接報錯。</p>
+      <p class="muted small">還款記錯了，可以按「還款紀錄」旁的 ＋，把付款人和收款人對調再記一筆更正。</p>
     </section>
   `;
+  for (const button of document.querySelectorAll('[data-repay]')) {
+    button.addEventListener('click', () => openRepayDialog(group, balances.settlements[button.dataset.repay], route));
+  }
+}
+
+function repaidLabel(m, currency) {
+  const parts = [m.repaid && `已還 ${money(m.repaid, currency)}`, m.received && `已收 ${money(m.received, currency)}`].filter(Boolean);
+  return parts.join('<br>') || '—';
 }
 
 // ---------- 群組：成員 ----------
@@ -425,7 +446,7 @@ function confirmLeave(group, member, currency) {
       <header class="dialog-head"><h2>${esc(member.displayName)} 離開群組</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
       ${settled
         ? '<p>離開後不會再出現在新費用裡，之前的帳會保留。之後可以重新加入。</p>'
-        : `<p>${esc(member.displayName)} 還${balanceLabel(member.net, currency)}，結清後才能離開。</p>`}
+        : `<p>${esc(member.displayName)} 還${balanceLabel(member.net, currency)}，結清後才能離開。<a href="#/groups/${group.id}/settle">到結算頁記錄還款</a></p>`}
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
         <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" data-tip="取消" aria-label="取消">${icon('x')}</button>
@@ -436,6 +457,7 @@ function confirmLeave(group, member, currency) {
       await api.leaveGroup(group.id, member.memberId);
       route();
     });
+  $('p a', dialog)?.addEventListener('click', () => dialog.close());
 }
 
 // ---------- 建立群組 ----------
