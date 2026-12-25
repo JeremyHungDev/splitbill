@@ -5,9 +5,26 @@ import { icon } from './icons.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const CURRENCY_SYMBOL = { TWD: 'NT$', JPY: '¥', USD: 'US$', EUR: '€', HKD: 'HK$', KRW: '₩' };
-export const currencySymbol = (currency) => CURRENCY_SYMBOL[currency] ?? currency + ' ';
-export const money = (amount, currency) => `${currencySymbol(currency)}${amount.toLocaleString('zh-TW')}`;
+// 可以選的幣別：代碼 → [名稱, 符號]。清單外的幣別（用 API 建立的）照樣能顯示，用代碼代替
+const CURRENCIES = {
+  TWD: ['台幣', 'NT$'], JPY: ['日圓', '¥'], KRW: ['韓元', '₩'], USD: ['美元', 'US$'], EUR: ['歐元', '€'], HKD: ['港幣', 'HK$'],
+  CNY: ['人民幣', 'CN¥'], THB: ['泰銖', '฿'], VND: ['越南盾', '₫'], SGD: ['新幣', 'S$'], MYR: ['馬幣', 'RM'],
+  PHP: ['披索', '₱'], IDR: ['印尼盾', 'Rp'], GBP: ['英鎊', '£'], AUD: ['澳幣', 'A$'], CAD: ['加幣', 'C$'], CHF: ['瑞士法郎', 'CHF '],
+};
+export const currencyName = (currency) => CURRENCIES[currency]?.[0] ?? currency;
+export const currencySymbol = (currency) => CURRENCIES[currency]?.[1] ?? currency + ' ';
+export const money = (amount, currency) => `${currencySymbol(currency)}${amount.toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
+/** 一筆費用付了多少；用其他幣別付的，後面加上換算後的金額 */
+export const paidText = (e) => e.foreign ? `${money(e.foreign.amount, e.foreign.currency)}（${money(e.amount, e.currency)}）` : money(e.amount, e.currency);
+
+/** <option>；include：一定要列出來的（群組的幣別可能不在清單裡），排在最前面 */
+export const currencyOptions = (selected, include = selected) => [...new Set([include, ...Object.keys(CURRENCIES), selected])]
+  .map((c) => `<option value="${esc(c)}" ${c === selected ? 'selected' : ''}>${esc(c)}${CURRENCIES[c] ? ` ${CURRENCIES[c][0]}` : ''}</option>`).join('');
+
+/** 匯率不用科學記號：0.0000395，不是 3.95e-5 */
+export const rateText = (rate) => rate.toFixed(10).replace(/\.?0+$/, '');
+/** 輸入框裡的數字，可以有千分位逗號；空白或不是數字回 NaN */
+export const parseNumber = (text) => /\d/.test(text) ? Number(String(text).replace(/,/g, '')) : NaN;
 
 export const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei';
 

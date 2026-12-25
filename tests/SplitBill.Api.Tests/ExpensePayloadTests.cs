@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SplitBill.Api.Currencies;
 using SplitBill.Api.Expenses;
 
 namespace SplitBill.Api.Tests;
@@ -59,5 +60,17 @@ public class ExpensePayloadTests
 
         Assert.StartsWith(without[..^1], with);
         Assert.Equal(Other, JsonDocument.Parse(with).RootElement.GetProperty("inboxItemId").GetGuid());
+    }
+
+    [Fact]
+    public void Foreign_is_appended_last_and_ignores_trailing_zeros()
+    {
+        string With(decimal amount, decimal rate) => ExpenseEndpoints.BuildPayload(Group, Payer, 630, [Payer, Other], At, "Asia/Taipei", null, "拉麵",
+            foreign: Foreign.Parse(new ForeignRequest("jpy", amount, rate), []));
+        var without = ExpenseEndpoints.BuildPayload(Group, Payer, 630, [Payer, Other], At, "Asia/Taipei", null, "拉麵");
+
+        Assert.Equal(without[..^1] + ",\"foreign\":{\"currency\":\"JPY\",\"amount\":3000,\"rate\":0.21}}", With(3000m, 0.21m));
+        Assert.Equal(With(3000m, 0.21m), With(3000.00m, 0.2100m));
+        Assert.NotEqual(With(3000m, 0.21m), With(3000m, 0.22m));
     }
 }
