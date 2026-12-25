@@ -7,6 +7,8 @@
 - API：`POST /groups`、`GET /groups/{id}`
 - API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）
 - API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 淨額，加上結算清單；淨額總和必為 0）
+- API：`POST /groups/{id}/receipts`（上傳收據照片，自動讀電子發票 QR Code；一張照片可以拍好幾張發票，回應的 `invoices` 每張一筆）、`GET …/receipts/{rid}`、`GET …/receipts/{rid}/photo`、`POST …/receipts/{rid}/read-text`（用本機 Ollama 讀照片上的店名、開立時間）、`POST /einvoice/parse`（直接貼 QR 文字）
+- 收據文字辨識需要電腦上開著 [Ollama](https://ollama.com) 並下載本機視覺模型：`ollama pull qwen3-vl:8b-instruct-q8_0`（約 10 GB，建議有 GPU）。容器透過 `host.docker.internal:11434` 連過去，設定在 docker-compose.yml 的 `Ollama__BaseUrl` / `Ollama__Model`；名稱帶 `cloud` 的模型會把照片送出這台電腦，程式會拒絕。沒開 Ollama 時一樣能記帳，只是店名和時間要自己填。
 - 假資料：`db/seed/seed.sql`（預設 1000 組），不變量檢查：`db/seed/verify.sql`
 - 壓測：`loadtest/`（k6，用 Docker image 執行）
 
@@ -32,8 +34,10 @@ seed 群組名稱是 `seed-00001` 起。seed 產生的 ops 不能拿來重播（
 
 未完成項目見 `TODO.md`。
 
+單元測試：`dotnet test --solution SplitBill.slnx`（`global.json` 指定用 Microsoft.Testing.Platform）。
+
 本機除錯：`docker compose up -d db` 之後 `dotnet run --project src/SplitBill.Api`（連 localhost:5432）。
 
 ## 注意
-- `db/init` 只會在 volume 第一次建立時執行。改了 schema 要 `docker compose down -v` 重建（資料會清掉），或對既有 DB 手動執行新檔：`docker compose exec -T db psql -U splitbill -d splitbill -v ON_ERROR_STOP=1 < db/init/002_create_expenses.sql`。之後再導入正式 migration 工具。
+- `db/init` 只會在 volume 第一次建立時執行。改了 schema 要 `docker compose down -v` 重建（資料會清掉），或對既有 DB 手動執行新檔：`docker compose exec -T db psql -U splitbill -d splitbill -v ON_ERROR_STOP=1 < db/init/002_create_expenses.sql`（003 以後同理，依檔名順序執行）。之後再導入正式 migration 工具。
 - `nuget.config` 只放 nuget.org，避免機器上的內網來源讓 restore 卡住。

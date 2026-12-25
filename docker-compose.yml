@@ -27,6 +27,10 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__Default: "Host=db;Port=5432;Database=splitbill;Username=splitbill;Password=splitbill_dev"
+      # 收據照片文字辨識：電腦上的 Ollama（容器透過 host.docker.internal 連到主機）。
+      # 只能用本機模型；名稱帶 cloud 的模型會把照片送出這台電腦，程式會拒絕。留空就停用。
+      Ollama__BaseUrl: "http://host.docker.internal:11434"
+      Ollama__Model: "qwen3-vl:8b-instruct-q8_0"
     ports:
       - "8080:8080"
     depends_on:

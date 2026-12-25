@@ -144,5 +144,45 @@ Accept: application/json
 ### 不存在的群組（404）
 GET {{host}}/groups/00000000-0000-0000-0000-000000000000/balances
 
+### ===== 收據 / 電子發票 =====
+
+### 上傳收據照片（multipart，欄位名稱 photo）：201；同一張再傳一次回 200 和同一筆
+# 範例圖是程式產生的假發票（tests/fixtures/README.md）
+# @name uploadReceipt
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/receipts
+Content-Type: multipart/form-data; boundary=splitbill
+
+--splitbill
+Content-Disposition: form-data; name="photo"; filename="einvoice-sample.jpg"
+Content-Type: image/jpeg
+
+< ../../tests/fixtures/einvoice-sample.jpg
+--splitbill--
+
+### 收據資料：invoices 是照片裡的每一張發票（QR 解析結果 eInvoice、照片文字 text、記帳用的 summary），照片上由上到下、由左到右
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/receipts/{{uploadReceipt.response.body.$.id}}
+
+### 收據照片
+GET {{host}}{{uploadReceipt.response.body.$.photoUrl}}
+
+### 讀照片上印的店名、開立時間（電腦上的 Ollama；第一次要載入模型約 30 秒）。讀過再呼叫直接回存下來的結果，?force=true 重讀
+# 範例圖是程式產生的假發票，上面沒有店名，invoices[0].summary.merchantName 會是 null
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/receipts/{{uploadReceipt.response.body.$.id}}/read-text
+
+### 直接貼 QR Code 文字解析（品項從「測試蛋|糕」中間切到右 QR）
+POST {{host}}/einvoice/parse
+Content-Type: application/json
+
+{
+  "left": "AB123456781131212123400000064000000690000000012345678TESTTESTTESTTESTTESTTEST:**********:2:2:1:測試咖啡:1:60:測試蛋",
+  "right": "**糕:1:45"
+}
+
+### 不是電子發票（400）
+POST {{host}}/einvoice/parse
+Content-Type: application/json
+
+{ "left": "https://example.com" }
+
 ### OpenAPI 文件
 GET {{host}}/openapi/v1.json
