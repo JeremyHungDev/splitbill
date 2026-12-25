@@ -168,6 +168,21 @@ Accept: application/json
 ### 不存在的群組（404）
 GET {{host}}/groups/00000000-0000-0000-0000-000000000000/balances
 
+### 記錄還款：小華還小明 300（201；同 opId 重送回第一次結果）。只影響淨額，不算進總支出
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/repayments
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "fromMemberId": "{{createGroup.response.body.$.members[1].id}}",
+  "toMemberId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 300
+}
+
+### 還款紀錄（新到舊）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/repayments
+Accept: application/json
+
 ### ===== 收據 / 電子發票 =====
 
 ### 上傳收據照片（multipart，欄位名稱 photo）：201；同一張再傳一次回 200 和同一筆

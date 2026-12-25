@@ -44,5 +44,15 @@ SELECT 'left member with balance', COUNT(*)
 FROM group_members m
 WHERE m.left_at IS NOT NULL
   AND COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.payer_id = m.id AND e.deleted_at IS NULL), 0)
+    + COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.from_member_id = m.id), 0)
+    - COALESCE((SELECT SUM(r.amount) FROM repayments r WHERE r.to_member_id = m.id), 0)
    <> COALESCE((SELECT SUM(s.share) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
-                WHERE s.member_id = m.id AND e.deleted_at IS NULL), 0);
+                WHERE s.member_id = m.id AND e.deleted_at IS NULL), 0)
+
+UNION ALL
+-- 6. 還款的雙方都屬於同一個群組
+SELECT 'repayment member outside group', COUNT(*)
+FROM repayments r
+LEFT JOIN group_members f ON f.id = r.from_member_id AND f.group_id = r.group_id
+LEFT JOIN group_members t ON t.id = r.to_member_id AND t.group_id = r.group_id
+WHERE f.id IS NULL OR t.id IS NULL;

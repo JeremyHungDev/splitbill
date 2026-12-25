@@ -4,6 +4,7 @@ using SplitBill.Api.Balances;
 using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
 using SplitBill.Api.Receipts;
+using SplitBill.Api.Repayments;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -38,6 +39,7 @@ app.MapGroupEndpoints();
 app.MapMemberEndpoints();
 app.MapExpenseEndpoints();
 app.MapBalanceEndpoints();
+app.MapRepaymentEndpoints();
 app.MapReceiptEndpoints();
 
 app.Run();

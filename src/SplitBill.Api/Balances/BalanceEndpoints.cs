@@ -22,7 +22,7 @@ public static class BalanceEndpoints
         if (currency is null)
             return Results.Problem(statusCode: 404, title: "找不到群組");
 
-        // 付出、分攤、筆數在同一條 SQL 算完：同一個 statement 看到的是同一份快照，
+        // 付出、分攤、還款、筆數在同一條 SQL 算完：同一個 statement 看到的是同一份快照，
         // 不會出現「算付出時有這筆、算分攤時沒有」的不一致。已軟刪除的費用不算。
         var rows = (await conn.QueryAsync<BalanceRow>(
             """
@@ -40,6 +40,14 @@ public static class BalanceEndpoints
                 FROM expense_splits s JOIN live ON live.id = s.expense_id
                 GROUP BY s.member_id
             ),
+            repaid AS (
+                SELECT from_member_id AS member_id, SUM(amount) AS repaid
+                FROM repayments WHERE group_id = @groupId GROUP BY from_member_id
+            ),
+            received AS (
+                SELECT to_member_id AS member_id, SUM(amount) AS received
+                FROM repayments WHERE group_id = @groupId GROUP BY to_member_id
+            ),
             totals AS (
                 SELECT COUNT(*)::int AS expense_count, COALESCE(SUM(amount), 0)::bigint AS total_amount FROM live
             )
@@ -48,22 +56,26 @@ public static class BalanceEndpoints
                    m.left_at                     AS LeftAt,
                    COALESCE(p.paid, 0)::bigint   AS Paid,
                    COALESCE(o.owed, 0)::bigint   AS Owed,
+                   COALESCE(rp.repaid, 0)::bigint   AS Repaid,
+                   COALESCE(rc.received, 0)::bigint AS Received,
                    t.expense_count               AS ExpenseCount,
                    t.total_amount                AS TotalAmount
             FROM group_members m
             CROSS JOIN totals t
             LEFT JOIN paid p ON p.member_id = m.id
             LEFT JOIN owed o ON o.member_id = m.id
+            LEFT JOIN repaid rp ON rp.member_id = m.id
+            LEFT JOIN received rc ON rc.member_id = m.id
             WHERE m.group_id = @groupId
             ORDER BY m.sort_order
             """,
             new { groupId })).ToList();
 
         var members = rows
-            .Select(r => new MemberBalanceResponse(r.MemberId, r.DisplayName, r.Paid, r.Owed, r.Paid - r.Owed, r.LeftAt))
+            .Select(r => new MemberBalanceResponse(r.MemberId, r.DisplayName, r.Paid, r.Owed, r.Repaid, r.Received, r.Paid - r.Owed + r.Repaid - r.Received, r.LeftAt))
             .ToList();
 
-        // 不變量：群組內淨額總和必須為 0（每筆費用 SUM(share) = amount 的直接結果）
+        // 不變量：群組內淨額總和必須為 0（每筆費用 SUM(share) = amount；每筆還款一加一減）
         var netSum = members.Sum(m => m.Net);
         if (netSum != 0)
             throw new InvalidOperationException($"群組 {groupId} 淨額總和為 {netSum}，不是 0：資料不一致");
@@ -82,5 +94,5 @@ public static class BalanceEndpoints
             settlements));
     }
 
-    private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, int ExpenseCount, long TotalAmount);
+    private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, long Repaid, long Received, int ExpenseCount, long TotalAmount);
 }

@@ -1,10 +1,10 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Dapper;
 using Microsoft.Extensions.Options;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 using Npgsql;
+using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Expenses;
 
@@ -12,7 +12,6 @@ public static class ExpenseEndpoints
 {
     private const string OpType = "expense.create";
     private const int SchemaVersion = 1;
-    private const string ReplayHeader = "Idempotent-Replayed";
 
     // 沒傳 occurredTz 時的預設值。之後改成自動偵測使用者時區（見 TODO.md）
     private const string DefaultOccurredTz = "Asia/Taipei";
@@ -84,17 +83,17 @@ public static class ExpenseEndpoints
 
         // 2. 正規化請求內容並算出雜湊。「同內容」的定義就在這裡：
         //    參與者排序後比較（順序不同視為同內容）、時間換成 UTC、預設值還沒套用前的樣子。
-        var occurredAtInput = request.OccurredAt is { } oa ? TruncateToMicroseconds(oa) : (DateTimeOffset?)null;
+        var occurredAtInput = request.OccurredAt is { } oa ? OpLog.TruncateToMicroseconds(oa) : (DateTimeOffset?)null;
         var receiptId = request.ReceiptId;
         var payload = BuildPayload(groupId, payerId, amount, participantIds, occurredAtInput, occurredTz, receiptId, description);
-        var payloadHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+        var payloadHash = OpLog.Hash(payload);
 
         await using var conn = await db.OpenConnectionAsync();
 
         // 3. 快速路徑：這個 op_id 已經處理過了
-        var existing = await FindOp(conn, opId);
+        var existing = await OpLog.FindOp(conn, opId);
         if (existing is not null)
-            return ReplayOrConflict(existing, payloadHash, http);
+            return OpLog.ReplayOrConflict(existing, payloadHash, http);
 
         // 4. 一個 op 一個交易
         await using var tx = await conn.BeginTransactionAsync();
@@ -130,7 +129,7 @@ public static class ExpenseEndpoints
         var shares = EvenSplit.Split(amount, orderedParticipants.Select(m => m.Id).ToList(), payerId);
 
         // 5. 先在記憶體組好完整回應，連同請求一起寫進 ops（ops 只新增、不回頭更新）
-        var receivedAt = TruncateToMicroseconds(DateTimeOffset.UtcNow);
+        var receivedAt = OpLog.TruncateToMicroseconds(DateTimeOffset.UtcNow);
         var expense = new ExpenseResponse(
             Id: Guid.CreateVersion7(),
             GroupId: groupId,
@@ -150,24 +149,14 @@ public static class ExpenseEndpoints
         // 用 ASP.NET 自己的 JSON 設定，輸出格式和其他 API 一致（例如中文不跳脫成 \uXXXX）
         var resultJson = JsonSerializer.Serialize(expense, jsonOptions.Value.SerializerOptions);
 
-        var inserted = await conn.ExecuteScalarAsync<long?>(
-            """
-            INSERT INTO ops (op_id, group_id, op_type, schema_version, payload, payload_hash, result_status, result)
-            VALUES (@OpId, @GroupId, @OpType, @SchemaVersion, CAST(@Payload AS jsonb), @PayloadHash, 201, CAST(@Result AS json))
-            ON CONFLICT (op_id) DO NOTHING
-            RETURNING seq
-            """,
-            new { OpId = opId, GroupId = groupId, OpType, SchemaVersion, Payload = payload, PayloadHash = payloadHash, Result = resultJson },
-            tx);
-
-        if (inserted is null)
+        if (!await OpLog.TryInsert(conn, tx, opId, groupId, OpType, SchemaVersion, payload, resultJson))
         {
             // 併發：步驟 3 之後，另一個同 op_id 的請求先寫進去了。
             // ON CONFLICT 會等對方交易結束才回來，所以現在一定讀得到它的結果。
             await tx.RollbackAsync();
-            var winner = await FindOp(conn, opId)
+            var winner = await OpLog.FindOp(conn, opId)
                 ?? throw new InvalidOperationException("op 衝突後卻讀不到既有紀錄");
-            return ReplayOrConflict(winner, payloadHash, http);
+            return OpLog.ReplayOrConflict(winner, payloadHash, http);
         }
 
         await conn.ExecuteAsync(
@@ -249,33 +238,6 @@ public static class ExpenseEndpoints
             r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description)));
     }
 
-    private static Task<OpRow?> FindOp(NpgsqlConnection conn, Guid opId) =>
-        conn.QuerySingleOrDefaultAsync<OpRow>(
-            """
-            SELECT payload_hash AS PayloadHash, result_status AS ResultStatus, result::text AS Result
-            FROM ops WHERE op_id = @opId
-            """,
-            new { opId });
-
-    private static IResult ReplayOrConflict(OpRow existing, string payloadHash, HttpContext http)
-    {
-        if (existing.PayloadHash != payloadHash)
-            return Results.Problem(
-                statusCode: 409,
-                title: "opId 已被使用",
-                detail: "這個 opId 先前送過不同的內容。重送請保持內容相同；新的操作請產生新的 opId。");
-
-        http.Response.Headers[ReplayHeader] = "true";
-        return Results.Text(existing.Result, "application/json; charset=utf-8", Encoding.UTF8, existing.ResultStatus);
-    }
-
-    // PostgreSQL timestamptz 只到微秒，.NET 到 100 奈秒。先截掉，回應和資料庫才會一致。
-    private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value)
-    {
-        var utcTicks = value.UtcTicks;
-        return new DateTimeOffset(utcTicks - utcTicks % 10, TimeSpan.Zero);
-    }
-
     private sealed record ExpenseRow(
         Guid Id, Guid OpId, Guid PayerId, long Amount, int Version,
         DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description);
@@ -283,6 +245,4 @@ public static class ExpenseEndpoints
     private sealed record SplitRow(Guid ExpenseId, Guid MemberId, string DisplayName, long Share);
 
     private sealed record MemberRow(Guid Id, string DisplayName, bool HasLeft);
-
-    private sealed record OpRow(string PayloadHash, int ResultStatus, string Result);
 }
