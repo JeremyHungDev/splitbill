@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 using Npgsql;
 using SplitBill.Api.Identity;
+using SplitBill.Api.Inbox;
 using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Expenses;
@@ -32,13 +33,13 @@ public static class ExpenseEndpoints
     public const int MaxDescriptionLength = 100;
 
     /// <summary>
-    /// 正規化後的請求內容（算雜湊用）。新加的選填欄位（receiptId、description）只有帶了才放進去、
+    /// 正規化後的請求內容（算雜湊用）。新加的選填欄位（receiptId、description、inboxItemId）只有帶了才放進去、
     /// 一律接在最後：沒帶時序列化結果必須和加這些欄位之前一模一樣，
     /// 不然舊 op 的雜湊全部對不上，重送會從「重播」變成 409。
     /// 不能用 JsonNode 組：日期字串經過 JsonNode 再輸出時，「+08:00」的 + 會被跳脫成 +，位元組就不同了。
     /// </summary>
     public static string BuildPayload(Guid groupId, Guid payerId, long amount, IEnumerable<Guid> participantIds,
-        DateTimeOffset? occurredAt, string? occurredTz, Guid? receiptId, string? description)
+        DateTimeOffset? occurredAt, string? occurredTz, Guid? receiptId, string? description, Guid? inboxItemId = null)
     {
         var options = JsonSerializerOptions.Web;
         var sortedParticipants = participantIds.Select(p => p.ToString()).Order(StringComparer.Ordinal).ToList();
@@ -47,6 +48,7 @@ public static class ExpenseEndpoints
         json.Length--;   // 拿掉結尾的 }，把選填欄位接在後面
         if (receiptId is not null) json.Append(",\"receiptId\":").Append(JsonSerializer.Serialize(receiptId.Value, options));
         if (description is not null) json.Append(",\"description\":").Append(JsonSerializer.Serialize(description, options));
+        if (inboxItemId is not null) json.Append(",\"inboxItemId\":").Append(JsonSerializer.Serialize(inboxItemId.Value, options));
         return json.Append('}').ToString();
     }
 
@@ -117,6 +119,11 @@ public static class ExpenseEndpoints
             tx);
 
         await InsertSplits(conn, tx, expense);
+        if (input.InboxItemId is { } itemId && !await InboxEndpoints.MarkRecorded(conn, tx, itemId, http.GetPerson().PersonId, expense.Id))
+        {
+            await tx.RollbackAsync();
+            return Results.Problem(statusCode: 409, title: "這筆待確認已經處理過了，沒有重複記帳");
+        }
         await tx.CommitAsync();
 
         return Results.Text(resultJson, "application/json; charset=utf-8", Encoding.UTF8, 201);
@@ -127,10 +134,10 @@ public static class ExpenseEndpoints
     /// 時間換成 UTC、預設值還沒套用前的樣子。
     /// </summary>
     internal sealed record Content(Guid OpId, Guid PayerId, long Amount, List<Guid> ParticipantIds,
-        DateTimeOffset? OccurredAt, string? OccurredTz, Guid? ReceiptId, string? Description)
+        DateTimeOffset? OccurredAt, string? OccurredTz, Guid? ReceiptId, string? Description, Guid? InboxItemId)
     {
         public string ToPayload(Guid groupId) =>
-            BuildPayload(groupId, PayerId, Amount, ParticipantIds, OccurredAt, OccurredTz, ReceiptId, Description);
+            BuildPayload(groupId, PayerId, Amount, ParticipantIds, OccurredAt, OccurredTz, ReceiptId, Description, InboxItemId);
     }
 
     /// <summary>不需要查資料庫的格式驗證。有錯誤時 Content 的內容不能用。</summary>
@@ -159,7 +166,7 @@ public static class ExpenseEndpoints
             errors["occurredTz"] = ["occurredTz 必須是有效的 IANA 時區，例如 Asia/Taipei"];
 
         return (new Content(request.OpId.GetValueOrDefault(), request.PayerId.GetValueOrDefault(), request.Amount.GetValueOrDefault(), participantIds,
-            request.OccurredAt is { } at ? OpLog.TruncateToMicroseconds(at) : null, occurredTz, request.ReceiptId, description), errors);
+            request.OccurredAt is { } at ? OpLog.TruncateToMicroseconds(at) : null, occurredTz, request.ReceiptId, description, request.InboxItemId), errors);
     }
 
     /// <summary>付款人、參與者、收據都要屬於這個群組，而且人還沒離開。alreadyIn：修改時原本就在這筆費用裡的人，離開了也可以留著。</summary>

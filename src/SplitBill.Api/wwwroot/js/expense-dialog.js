@@ -5,6 +5,7 @@
 import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
 import { sendOnce } from './send-once.js';
+import { INBOX_CURRENCY } from './inbox.js';
 import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
 
 const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
@@ -31,9 +32,10 @@ const el = (tag, props = {}, ...children) => {
 
 /**
  * onRecorded(expense)：每記好一筆呼叫一次（一張照片多張發票時會呼叫好幾次）。
- * existing：要修改的費用，沒有就是新增。onStale：別人先改過了，畫面要更新
+ * existing：要修改的費用，沒有就是新增。onStale：別人先改過了（或待確認已經處理過了），畫面要更新
+ * inboxItem：由待確認記帳，先帶入店名、金額、時間；都可以改，也可以再加收據
  */
-export function openExpenseDialog(group, onRecorded, existing, onStale) {
+export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxItem } = {}) {
   const once = sendOnce(existing ? 'expense-edit' : 'expense');
   const form = openDialog(formHtml(group, existing), submit);
   const field = (name) => form.elements.namedItem(name);
@@ -46,9 +48,16 @@ export function openExpenseDialog(group, onRecorded, existing, onStale) {
   let invoiceKey = null;
   let doneKeys = new Set();
   let autofilled = {};
+  let inboxItemId = inboxItem?.id;   // 記好一筆就清掉：同一張照片接著記的其他發票和它無關
 
   for (const input of receiptInputs) {
     input.addEventListener('change', () => { if (input.files[0]) upload(input.files[0]); });
+  }
+  if (inboxItem) {
+    autofill('amount', group.currency === INBOX_CURRENCY ? inboxItem.amount?.toString() : null);
+    autofill('description', inboxItem.merchant);
+    autofill('occurredAt', toLocalTime(inboxItem.occurredAt, browserTz));
+    $('[data-time-hint]', form).textContent = '已帶入付款時間';
   }
   form.addEventListener('input', refresh);
   const unchangedTime = existing && field('occurredAt').value;   // 瀏覽器正規化後的值，用來判斷時間有沒有改
@@ -82,6 +91,7 @@ export function openExpenseDialog(group, onRecorded, existing, onStale) {
       ...time,
       ...(description ? { description } : {}),
       ...(receipt || existing?.receiptId ? { receiptId: receipt?.id ?? existing.receiptId } : {}),
+      ...(inboxItemId ? { inboxItemId } : {}),
     };
   }
 
@@ -119,10 +129,11 @@ export function openExpenseDialog(group, onRecorded, existing, onStale) {
         : (await api.createExpense(group.id, { opId, ...expense })).expense);
     } catch (err) {
       refresh();
-      if (existing && err.status === 409) onStale();
+      if (err.status === 409) onStale?.();
       throw err;
     }
     onRecorded(recorded);
+    inboxItemId = undefined;
 
     const next = receipt ? markCurrentInvoiceDone() : -1;
     if (next < 0) return true;

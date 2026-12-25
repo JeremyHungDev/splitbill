@@ -276,6 +276,29 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .left-members summary svg { transition: transform .15s; }
 .left-members[open] summary svg { transform: rotate(180deg); }
 
+/* 待確認、手機金鑰 */
+#inbox-count { margin-left: auto; background: var(--orange); color: var(--on-accent); }
+#inbox-count[hidden] { display: none; }
+.inbox, .phone-keys { list-style: none; margin: 0; padding: 0; }
+.inbox li, .phone-keys li { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--line); }
+.inbox li { background: var(--flash); }
+.phone-keys li { padding: 10px 0; }
+.inbox li > div, .phone-keys li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inbox .name, .phone-keys .name { font-weight: 600; }
+.inbox .amount { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inbox .field-error:empty { display: none; }
+.inbox-raw { white-space: pre-line; }
+.line-pay-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 6px; background: #06a94a; color: #fff; }   /* LINE 的綠色，稍微加深讓白色線條清楚 */
+.line-pay-icon svg { width: 26px; height: 26px; }
+.add-row { display: flex; gap: 8px; }
+.add-row input { flex: 1; min-width: 0; }
+.pick-list { display: grid; gap: 4px; }
+.pick-list button { width: 100%; border: 1px solid var(--line); background: none; font: inherit; text-align: left; cursor: pointer; }
+
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+.steps .btn { margin-left: 6px; vertical-align: middle; }
+dialog details summary { cursor: pointer; }
+
 /* 每一筆的修改、刪除 */
 .row-actions { display: flex; align-items: center; gap: 4px; }
 .exp-detail .row-actions { margin: 6px 0 0 -7px; }
@@ -491,6 +514,9 @@ input[type="datetime-local"]::-webkit-date-and-time-value { text-align: left; }
   .aside { grid-column: 1; }
   .expenses summary { grid-template-columns: 36px minmax(0, 1fr) auto; padding: 12px 14px; }
   .expenses .exp-icon { display: none; }
+  .inbox li { gap: 8px; padding: 10px 6px 10px 12px; }
+  .inbox .row-actions { gap: 0; }
+  .line-pay-icon { width: 34px; height: 34px; }
   .exp-detail { padding-left: 62px; }
   .settlements li { grid-template-columns: 1fr auto 1fr; }
   .repayments li { grid-template-columns: minmax(0, 1fr) auto auto; padding: 8px 8px 8px 14px; }

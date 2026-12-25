@@ -5,6 +5,7 @@ import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
 import { sendOnce } from './send-once.js';
 import { showNotice, showUndo } from './toast.js';
+import { inboxHtml, inboxLabel, openGroupPicker, openPhoneDialog } from './inbox.js';
 import { renderJoin, renderLogin, renderSignedOut, openLoginLinkDialog, inviteUrl, linkField, bindLinkField } from './identity.js';
 
 const SIDEBAR_GROUPS = 20;
@@ -45,10 +46,11 @@ async function route() {
   const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle|\/members)?$/);
   try {
     if (link) return await (link[1] === 'join' ? renderJoin : renderLogin)(link[2], isCurrent, route);
-    const [groups, group] = await Promise.all([api.listGroups({ limit: SIDEBAR_GROUPS }), m && api.getGroup(m[1])]);
+    const [groups, group, items] = await Promise.all([api.listGroups({ limit: SIDEBAR_GROUPS }), m && api.getGroup(m[1]), api.listInbox()]);
     if (!isCurrent()) return;
     openGroup = group;
     renderSidebar(groups, group);
+    showInbox(items);
     if (!group) renderDashboard();
     else if (m[2] === '/settle') await renderSettle(group, isCurrent);
     else if (m[2] === '/members') await renderMembers(group, isCurrent);
@@ -74,7 +76,7 @@ function renderSidebar(groups, active) {
   $('#sidebar').innerHTML = `
     <a class="nav-item ${active ? '' : 'active'}" href="#/">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-      總覽
+      總覽<span class="tag" id="inbox-count" hidden></span>
     </a>
     <div class="nav-heading">
       <span>最近的群組</span>
@@ -96,6 +98,7 @@ function renderDashboard() {
       <h1>總覽</h1>
       <div class="actions"><button class="btn btn-primary btn-icon tip-end" data-action="new-group" data-tip="建立群組" aria-label="建立群組">${icon('users-plus')}</button></div>
     </div>
+    <section id="inbox">${inboxHtml(inboxItems)}</section>
     <div class="group-search"><input type="search" id="group-search" placeholder="搜尋群組名稱" aria-label="搜尋群組名稱" autocomplete="off"></div>
     <div id="group-results"></div>
   `;
@@ -103,6 +106,11 @@ function renderDashboard() {
     <section class="panel">
       <h3>記一筆費用</h3>
       <p class="muted">進入群組後按「新增費用」。拍收據會自動帶入金額、店名和時間，也可以自己填。</p>
+    </section>
+    <section class="panel">
+      <h3>手機自動輸入</h3>
+      <p class="muted">用 LINE Pay 付款後，自動帶入店名和金額，晚點再選群組。</p>
+      <div class="panel-actions"><button class="btn btn-secondary btn-icon tip-end" data-action="phones" data-tip="設定手機" aria-label="設定手機">${icon('phone')}</button></div>
     </section>
     <section class="panel">
       <h3>在其他裝置使用</h3>
@@ -116,6 +124,81 @@ function renderDashboard() {
     timer = setTimeout(() => loadGroupCards(ev.target.value.trim()), 250);
   });
   return loadGroupCards('');
+}
+
+// ---------- 待確認 ----------
+
+let inboxItems = [];
+
+/** 更新側邊欄的數字；在總覽時也更新清單 */
+function showInbox(items) {
+  inboxItems = items;
+  const count = $('#inbox-count');
+  if (count) {
+    count.hidden = items.length === 0;
+    count.textContent = items.length;
+    count.title = `${items.length} 筆待確認`;
+  }
+  const section = $('#inbox');
+  if (section) section.innerHTML = inboxHtml(items);
+}
+
+async function refreshInbox() {
+  try {
+    showInbox(await api.listInbox());
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;   // 沒更新到就維持原樣，下次再試
+  }
+}
+
+// 剛付完款切回這個畫面：不用重新整理就看得到新的
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && $('#inbox-count')) refreshInbox();
+});
+
+document.addEventListener('click', async (ev) => {
+  const button = ev.target.closest('[data-inbox] button');
+  if (!button) return;
+  const row = button.closest('[data-inbox]');
+  const item = inboxItems.find((i) => i.id === row.dataset.inbox);
+  const error = $('.field-error', row);
+  error.textContent = '';
+  button.disabled = true;
+  try {
+    if (button.matches('[data-skip]')) {
+      await api.skipInboxItem(item.id);
+      await refreshInbox();
+      showUndo(`已略過 ${inboxLabel(item)}`, () => api.reopenInboxItem(item.id), refreshInbox);
+    } else {
+      openGroupPicker(item, await api.listGroups({ limit: 200 }), (id) => recordInboxItem(item, id));
+    }
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;
+    error.textContent = err.status === 0 || err.status >= 500 ? '沒有收到確認，請再按一次' : err.message;
+    if (err.status === 409) refreshInbox();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function recordInboxItem(item, groupId) {
+  let group;
+  try {
+    group = await api.getGroup(groupId);
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;
+    return showNotice(`群組載入失敗：${err.message}`);
+  }
+  const recorded = [];
+  openExpenseDialog(group, (expense) => {
+    recorded.push(expense);
+    route();   // 留在總覽，可以接著處理下一筆
+    const text = recorded.length > 1 ? `${recorded.length} 筆費用` : expenseLabel(expense);
+    offerUndo(group, 'Expense', `已記到「${group.name}」：${text}`, recorded, async () => {
+      await api.reopenInboxItem(item.id);
+      route();
+    });
+  }, { inboxItem: item, onStale: refreshInbox });
 }
 
 let cardsRequest = 0;
@@ -648,8 +731,8 @@ function refreshGroup(group) {
   if (openGroup?.id === group.id) route();
 }
 
-/** 剛新增的可以收回（刪除）。items 一筆一筆來，成功的先拿掉，中途失敗再按一次時只會處理剩下的 */
-function offerUndo(group, kind, text, items) {
+/** 剛新增的可以收回（刪除）。after：都刪掉之後還要做的事。items 一筆一筆來，成功的先拿掉，中途失敗再按一次時只會處理剩下的 */
+function offerUndo(group, kind, text, items, after) {
   const left = [...items];
   showUndo(text, async () => {
     while (left.length) {
@@ -657,6 +740,7 @@ function offerUndo(group, kind, text, items) {
       await undoOnce.send({ action: `delete${kind}`, id, version }, (opId) => api[`delete${kind}`](group.id, id, opId, version));
       left.pop();
     }
+    await after?.();
   }, () => refreshGroup(group));
 }
 
@@ -693,7 +777,7 @@ function editExpense(group, before) {
     showUndo(`已修改 ${expenseLabel(after)}`,
       () => undoOnce.send({ id: after.id, ...content }, (opId) => api.updateExpense(group.id, after.id, { opId, ...content })),
       () => refreshGroup(group));
-  }, before, () => refreshGroup(group));
+  }, { existing: before, onStale: () => refreshGroup(group) });
 }
 
 function editRepayment(group, before) {
@@ -715,6 +799,7 @@ document.addEventListener('click', (ev) => {
   if (btn.dataset.action === 'new-group') openNewGroup();
   if (btn.dataset.action === 'new-expense') openNewExpense();
   if (btn.dataset.action === 'login-link') openLoginLinkDialog();
+  if (btn.dataset.action === 'phones') openPhoneDialog();
   if (btn.dataset.action === 'reload') route();
 });
 

@@ -50,4 +50,14 @@ public class ExpensePayloadTests
         Assert.StartsWith(without[..^1], with);
         Assert.Equal("大里德芳洗車坊", JsonDocument.Parse(with).RootElement.GetProperty("description").GetString());
     }
+
+    [Fact]
+    public void InboxItemId_is_appended_last_and_changes_the_payload()
+    {
+        var without = ExpenseEndpoints.BuildPayload(Group, Payer, 250, [Payer, Other], At, "Asia/Taipei", null, "晚餐");
+        var with = ExpenseEndpoints.BuildPayload(Group, Payer, 250, [Payer, Other], At, "Asia/Taipei", null, "晚餐", Other);
+
+        Assert.StartsWith(without[..^1], with);
+        Assert.Equal(Other, JsonDocument.Parse(with).RootElement.GetProperty("inboxItemId").GetGuid());
+    }
 }

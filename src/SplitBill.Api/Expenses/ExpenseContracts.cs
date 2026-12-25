@@ -8,7 +8,8 @@ public record CreateExpenseRequest(
     DateTimeOffset? OccurredAt,
     string? OccurredTz,
     Guid? ReceiptId = null,    // 選填：連結 POST /groups/{id}/receipts 上傳的收據
-    string? Description = null);   // 選填：店家 / 說明，最多 100 字
+    string? Description = null,   // 選填：店家 / 說明，最多 100 字
+    Guid? InboxItemId = null);    // 選填：由哪一筆待確認記的（GET /me/inbox），記好後它就不再是待確認
 
 /// <summary>整筆換成新的內容。Version：使用者畫面上看到的版本。</summary>
 public record UpdateExpenseRequest(

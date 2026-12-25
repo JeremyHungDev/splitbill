@@ -76,6 +76,16 @@ export const updateRepayment = (groupId, id, repayment) => change(`/groups/${gro
 export const deleteRepayment = (groupId, id, opId, version) => change(`/groups/${groupId}/repayments/${id}/delete`, { opId, version });
 export const restoreRepayment = (groupId, id, opId, version) => change(`/groups/${groupId}/repayments/${id}/restore`, { opId, version });
 
+// 待確認（手機送進來的付款）和手機金鑰，都只看得到自己的
+export const listInbox = () => get('/me/inbox');
+const act = async (path, method) => { await request(path, { method }); };
+export const skipInboxItem = (id) => act(`/me/inbox/${id}/skip`, 'POST');
+export const reopenInboxItem = (id) => act(`/me/inbox/${id}/reopen`, 'POST');
+export const listPhoneKeys = () => get('/me/phone-keys');
+/** 回傳 { id, name, token }；token 只有這一次拿得到 */
+export const createPhoneKey = async (name) => (await postJson('/me/phone-keys', { name })).body;
+export const deletePhoneKey = (id) => act(`/me/phone-keys/${id}`, 'DELETE');
+
 /** 還款紀錄，新到舊 */
 export const listRepayments = (groupId, { limit = 50 } = {}) => get(`/groups/${groupId}/repayments?${new URLSearchParams({ limit })}`);
 
