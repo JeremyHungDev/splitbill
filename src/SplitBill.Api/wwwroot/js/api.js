@@ -84,6 +84,7 @@ export const reopenInboxItem = (id) => act(`/me/inbox/${id}/reopen`, 'POST');
 export const listPhoneKeys = () => get('/me/phone-keys');
 /** 回傳 { id, name, token }；token 只有這一次拿得到 */
 export const createPhoneKey = async (name) => (await postJson('/me/phone-keys', { name })).body;
+export const renamePhoneKey = (id, name) => change(`/me/phone-keys/${id}`, { name }, 'PUT');
 export const deletePhoneKey = (id) => act(`/me/phone-keys/${id}`, 'DELETE');
 
 /** 還款紀錄，新到舊 */

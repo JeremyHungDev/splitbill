@@ -8,16 +8,16 @@ using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Inbox;
 
-public record CreatePhoneKeyRequest(string? Name);
+public record PhoneKeyRequest(string? Name);
 /// <param name="Token">只在建立時給這一次，之後查不到</param>
 /// <param name="InboxUrl">手機要送到的網址（設定 PublicUrl 的對外網址；沒設定時是 localhost，手機連不到）</param>
 public record NewPhoneKeyResponse(Guid Id, string Name, string Token, string InboxUrl);
-/// <param name="LastResult">added：新增了一筆；duplicate：同一則送過了；ignored：不是付款完成的通知</param>
+/// <param name="LastResult">added：新增了一筆；duplicate：同一則送過了；ignored：不是付款完成的通知；test：測試</param>
 public record PhoneKeyResponse(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, string? LastResult);
 
 /// <param name="RawText">通知原文，店名或金額沒抓到時給使用者看</param>
 public record InboxItemResponse(Guid Id, string? Merchant, long? Amount, DateTimeOffset OccurredAt, string? RawText);
-/// <param name="Status">added / duplicate / ignored</param>
+/// <param name="Status">added / duplicate / ignored / test</param>
 public record ReceiveResponse(string Status);
 
 /// <summary>待確認：手機送進來的付款，本人按過才會變成費用（記帳時在 POST /groups/{id}/expenses 帶 inboxItemId）。</summary>
@@ -40,6 +40,7 @@ public static class InboxEndpoints
         me.MapPost("/inbox/{itemId:guid}/reopen", Reopen).WithName("ReopenInboxItem");
         me.MapGet("/phone-keys", ListKeys).WithName("ListPhoneKeys");
         me.MapPost("/phone-keys", CreateKey).WithName("CreatePhoneKey");
+        me.MapPut("/phone-keys/{keyId:guid}", RenameKey).WithName("RenamePhoneKey");
         me.MapDelete("/phone-keys/{keyId:guid}", DeleteKey).WithName("DeletePhoneKey");
         return app;
     }
@@ -82,7 +83,7 @@ public static class InboxEndpoints
             return Results.Problem(statusCode: 401, title: "手機金鑰不正確，或已經被刪除");
         // 同一個人的通知排隊處理，兩則同時到才擋得住重複
         await conn.ExecuteAsync("SELECT 1 FROM people WHERE id = @PersonId FOR NO KEY UPDATE", new { key.PersonId }, tx);
-        var status = "ignored";
+        var status = PaymentNotice.IsTest(text) ? "test" : "ignored";
         if (notice is not null)
         {
             var occurredAt = OccurredAt(at, DateTimeOffset.UtcNow).UtcDateTime;
@@ -210,11 +211,9 @@ public static class InboxEndpoints
         return Results.Ok(rows.Select(r => new PhoneKeyResponse(r.Id, r.Name, r.CreatedAt, r.LastUsedAt, r.LastResult)));
     }
 
-    private static async Task<IResult> CreateKey(CreatePhoneKeyRequest request, HttpContext http, NpgsqlDataSource db, IConfiguration config)
+    private static async Task<IResult> CreateKey(PhoneKeyRequest request, HttpContext http, NpgsqlDataSource db, IConfiguration config)
     {
-        var name = request.Name?.Trim();
-        if (name is null or { Length: 0 or > 50 })
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["請填 1–50 字的名稱，例如「Android 手機」"] });
+        if (KeyName(request) is not { } name) return InvalidKeyName();
         var personId = http.GetPerson().PersonId;
         var key = new NewPhoneKeyResponse(Guid.CreateVersion7(), name, Sessions.NewToken(),
             $"{(config["PublicUrl"] ?? "http://localhost:8090").TrimEnd('/')}/inbox");
@@ -229,13 +228,28 @@ public static class InboxEndpoints
         return added == 1 ? Results.Ok(key) : Results.Problem(statusCode: 409, title: $"最多 {MaxKeys} 支手機，請先刪掉不用的");
     }
 
+    /// <summary>只改名稱，金鑰不變，手機不用重新設定。</summary>
+    private static async Task<IResult> RenameKey(Guid keyId, PhoneKeyRequest request, HttpContext http, NpgsqlDataSource db)
+    {
+        if (KeyName(request) is not { } name) return InvalidKeyName();
+        await using var conn = await db.OpenConnectionAsync();
+        return await conn.ExecuteAsync("UPDATE phone_keys SET name = @name WHERE id = @keyId AND person_id = @PersonId", new { name, keyId, http.GetPerson().PersonId }) == 1
+            ? Results.NoContent()
+            : KeyNotFound();
+    }
+
+    private static string? KeyName(PhoneKeyRequest request) => request.Name?.Trim() is { Length: > 0 and <= 50 } name ? name : null;
+    private static IResult InvalidKeyName() =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["請填 1–50 字的名稱，例如「我的手機」"] });
+    private static IResult KeyNotFound() => Results.Problem(statusCode: 404, title: "找不到這支手機");
+
     /// <summary>作廢金鑰。那支手機已經送進來的待確認會留著。</summary>
     private static async Task<IResult> DeleteKey(Guid keyId, HttpContext http, NpgsqlDataSource db)
     {
         await using var conn = await db.OpenConnectionAsync();
         return await conn.ExecuteAsync("DELETE FROM phone_keys WHERE id = @keyId AND person_id = @PersonId", new { keyId, http.GetPerson().PersonId }) == 1
             ? Results.NoContent()
-            : Results.Problem(statusCode: 404, title: "找不到這支手機");
+            : KeyNotFound();
     }
 
     private sealed record KeyOwner(Guid Id, Guid PersonId);

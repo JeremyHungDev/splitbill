@@ -22,6 +22,12 @@ public sealed partial record PaymentNotice(string? Merchant, long? Amount)
     }
 
     /// <summary>
+    /// 測試有沒有接通。兩種：SplitBill 在手機上跳的測試通知（文字在 inbox.js 的 TEST_NOTICE），
+    /// 或在 MacroDroid 手動執行巨集（沒有通知，變數是空的或原樣留著 {not_title}）。
+    /// </summary>
+    public static bool IsTest(string text) => Clean(text) is var cleaned && (cleaned.Length == 0 || cleaned.Contains("SplitBill 測試"));
+
+    /// <summary>
     /// 全形轉半形、換行統一、拿掉控制字元（PostgreSQL 的文字不能有 \0）和每行前後的空白。
     /// 手機會把短的和展開後的內文都送來，所以重複的行只留一次；手機沒換掉的變數（{not_text_big}）也拿掉。
     /// </summary>
