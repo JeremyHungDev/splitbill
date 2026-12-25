@@ -28,6 +28,18 @@ Content-Type: application/json
 ### 不存在的群組（404）
 GET {{host}}/groups/00000000-0000-0000-0000-000000000000
 
+### 群組列表（新建的在前，預設 50 筆，最多 200）
+GET {{host}}/groups?limit=5
+Accept: application/json
+
+### 依名稱搜尋（不分大小寫；% 和 _ 會被當成一般字元）
+GET {{host}}/groups?q=seed-0004&limit=5
+Accept: application/json
+
+### 費用列表（新到舊，預設 50 筆，最多 200；下一頁加 &before=上一頁最後一筆的 id）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/expenses?limit=20
+Accept: application/json
+
 ### ===== 費用（M1 part 2）=====
 # 以下都用上面 createGroup 建出的群組；members[0..2] = 小明、小華、阿美
 # 每次執行都會產生新的 opId（{{$guid}}），重送 / 衝突兩支會沿用 createExpense 的 opId
@@ -164,6 +176,25 @@ GET {{host}}/groups/{{createGroup.response.body.$.id}}/receipts/{{uploadReceipt.
 
 ### 收據照片
 GET {{host}}{{uploadReceipt.response.body.$.photoUrl}}
+
+### 記一筆費用並連到這張收據（receiptId 選填；要是同一群組的收據，否則 400）。照片裡有好幾張發票時一張記一筆，都帶同一個 receiptId
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "amount": 105,
+  "participantIds": [
+    "{{createGroup.response.body.$.members[0].id}}",
+    "{{createGroup.response.body.$.members[1].id}}",
+    "{{createGroup.response.body.$.members[2].id}}"
+  ],
+  "receiptId": "{{uploadReceipt.response.body.$.id}}",
+  "description": "測試咖啡店",
+  "occurredAt": "2024-12-12T09:30:00+08:00",
+  "occurredTz": "Asia/Taipei"
+}
 
 ### 讀照片上印的店名、開立時間（電腦上的 Ollama；第一次要載入模型約 30 秒）。讀過再呼叫直接回存下來的結果，?force=true 重讀
 # 範例圖是程式產生的假發票，上面沒有店名，invoices[0].summary.merchantName 會是 null

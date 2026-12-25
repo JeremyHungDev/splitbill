@@ -22,7 +22,31 @@ public static class ExpenseEndpoints
         app.MapPost("/groups/{groupId:guid}/expenses", CreateExpense)
             .WithTags("Expenses")
             .WithName("CreateExpense");
+        app.MapGet("/groups/{groupId:guid}/expenses", ListExpenses)
+            .WithTags("Expenses")
+            .WithName("ListExpenses");
         return app;
+    }
+
+    public const int MaxDescriptionLength = 100;
+
+    /// <summary>
+    /// 正規化後的請求內容（算雜湊用）。新加的選填欄位（receiptId、description）只有帶了才放進去、
+    /// 一律接在最後：沒帶時序列化結果必須和加這些欄位之前一模一樣，
+    /// 不然舊 op 的雜湊全部對不上，重送會從「重播」變成 409。
+    /// 不能用 JsonNode 組：日期字串經過 JsonNode 再輸出時，「+08:00」的 + 會被跳脫成 +，位元組就不同了。
+    /// </summary>
+    public static string BuildPayload(Guid groupId, Guid payerId, long amount, IEnumerable<Guid> participantIds,
+        DateTimeOffset? occurredAt, string? occurredTz, Guid? receiptId, string? description)
+    {
+        var options = JsonSerializerOptions.Web;
+        var sortedParticipants = participantIds.Select(p => p.ToString()).Order(StringComparer.Ordinal).ToList();
+        var json = new StringBuilder(JsonSerializer.Serialize(
+            new { groupId, payerId, amount, participantIds = sortedParticipants, occurredAt, occurredTz }, options));
+        json.Length--;   // 拿掉結尾的 }，把選填欄位接在後面
+        if (receiptId is not null) json.Append(",\"receiptId\":").Append(JsonSerializer.Serialize(receiptId.Value, options));
+        if (description is not null) json.Append(",\"description\":").Append(JsonSerializer.Serialize(description, options));
+        return json.Append('}').ToString();
     }
 
     private static async Task<IResult> CreateExpense(
@@ -32,6 +56,7 @@ public static class ExpenseEndpoints
         // 1. 不需要查資料庫的格式驗證
         var errors = new Dictionary<string, string[]>();
         var occurredTz = request.OccurredTz?.Trim();
+        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         var participantIds = request.ParticipantIds ?? [];
 
         if (request.OpId is null || request.OpId == Guid.Empty)
@@ -44,6 +69,10 @@ public static class ExpenseEndpoints
             errors["participantIds"] = ["至少需要一位參與者"];
         else if (participantIds.Distinct().Count() != participantIds.Count)
             errors["participantIds"] = ["參與者不可重複"];
+        if (request.ReceiptId == Guid.Empty)
+            errors["receiptId"] = ["receiptId 不可為空 UUID；沒有收據請省略這個欄位"];
+        if (description is { Length: > MaxDescriptionLength })
+            errors["description"] = [$"說明最多 {MaxDescriptionLength} 字"];
         if (occurredTz is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(occurredTz, out _))
             errors["occurredTz"] = ["occurredTz 必須是有效的 IANA 時區，例如 Asia/Taipei"];
         if (errors.Count > 0)
@@ -56,15 +85,8 @@ public static class ExpenseEndpoints
         // 2. 正規化請求內容並算出雜湊。「同內容」的定義就在這裡：
         //    參與者排序後比較（順序不同視為同內容）、時間換成 UTC、預設值還沒套用前的樣子。
         var occurredAtInput = request.OccurredAt is { } oa ? TruncateToMicroseconds(oa) : (DateTimeOffset?)null;
-        var payload = JsonSerializer.Serialize(new
-        {
-            groupId,
-            payerId,
-            amount,
-            participantIds = participantIds.Select(p => p.ToString()).Order(StringComparer.Ordinal).ToList(),
-            occurredAt = occurredAtInput,
-            occurredTz,
-        }, JsonSerializerOptions.Web);
+        var receiptId = request.ReceiptId;
+        var payload = BuildPayload(groupId, payerId, amount, participantIds, occurredAtInput, occurredTz, receiptId, description);
         var payloadHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
 
         await using var conn = await db.OpenConnectionAsync();
@@ -92,6 +114,9 @@ public static class ExpenseEndpoints
             errors["payerId"] = ["付款人不是這個群組的成員"];
         if (participantIds.Any(p => !memberIds.Contains(p)))
             errors["participantIds"] = ["有參與者不是這個群組的成員"];
+        if (receiptId is not null && !await conn.ExecuteScalarAsync<bool>(
+                "SELECT EXISTS (SELECT 1 FROM receipts WHERE id = @receiptId AND group_id = @groupId)", new { receiptId, groupId }, tx))
+            errors["receiptId"] = ["找不到這張收據，或收據不屬於這個群組"];
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
@@ -114,7 +139,9 @@ public static class ExpenseEndpoints
             ReceivedAt: receivedAt,
             Splits: shares
                 .Select(s => new ExpenseSplitResponse(s.MemberId, members.First(m => m.Id == s.MemberId).DisplayName, s.Share))
-                .ToList());
+                .ToList(),
+            ReceiptId: receiptId,
+            Description: description);
         // 用 ASP.NET 自己的 JSON 設定，輸出格式和其他 API 一致（例如中文不跳脫成 \uXXXX）
         var resultJson = JsonSerializer.Serialize(expense, jsonOptions.Value.SerializerOptions);
 
@@ -140,13 +167,14 @@ public static class ExpenseEndpoints
 
         await conn.ExecuteAsync(
             """
-            INSERT INTO expenses (id, group_id, op_id, payer_id, amount, version, occurred_at, occurred_tz, received_at)
-            VALUES (@Id, @GroupId, @OpId, @PayerId, @Amount, @Version, @OccurredAt, @OccurredTz, @ReceivedAt)
+            INSERT INTO expenses (id, group_id, op_id, payer_id, amount, version, occurred_at, occurred_tz, received_at, receipt_id, description)
+            VALUES (@Id, @GroupId, @OpId, @PayerId, @Amount, @Version, @OccurredAt, @OccurredTz, @ReceivedAt, @ReceiptId, @Description)
             """,
             new
             {
                 expense.Id, expense.GroupId, expense.OpId, expense.PayerId, expense.Amount, expense.Version,
                 OccurredAt = expense.OccurredAt.UtcDateTime, expense.OccurredTz, ReceivedAt = expense.ReceivedAt.UtcDateTime,
+                expense.ReceiptId, expense.Description,
             },
             tx);
 
@@ -164,6 +192,56 @@ public static class ExpenseEndpoints
         await tx.CommitAsync();
 
         return Results.Text(resultJson, "application/json; charset=utf-8", Encoding.UTF8, 201);
+    }
+
+    /// <summary>
+    /// 群組的費用，依消費時間新到舊（同時間依 id），不含已刪除的。limit：1–200，預設 50。
+    /// 下一頁：before 帶這一頁最後一筆的 id；回來的筆數少於 limit 就是最後一頁。
+    /// 用「從哪一筆之後」而不是第幾頁：翻頁途中有人新增費用，也不會重複或漏掉。
+    /// </summary>
+    private static async Task<IResult> ListExpenses(Guid groupId, Guid? before, int? limit, NpgsqlDataSource db)
+    {
+        var take = Math.Clamp(limit ?? 50, 1, 200);
+
+        await using var conn = await db.OpenConnectionAsync();
+        var currency = await conn.QuerySingleOrDefaultAsync<string>(
+            "SELECT currency FROM groups WHERE id = @groupId", new { groupId });
+        if (currency is null)
+            return Results.Problem(statusCode: 404, title: "找不到群組");
+
+        // 游標那一筆就算已經被刪除也照樣能用（列還在，只是有 deleted_at）
+        if (before is not null && !await conn.ExecuteScalarAsync<bool>(
+                "SELECT EXISTS (SELECT 1 FROM expenses WHERE id = @before AND group_id = @groupId)", new { before, groupId }))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["before"] = ["這個群組沒有這筆費用"] });
+
+        var rows = (await conn.QueryAsync<ExpenseRow>(
+            """
+            SELECT e.id, e.op_id AS OpId, e.payer_id AS PayerId, e.amount, e.version,
+                   e.occurred_at AS OccurredAt, e.occurred_tz AS OccurredTz, e.received_at AS ReceivedAt,
+                   e.receipt_id AS ReceiptId, e.description
+            FROM expenses e
+            WHERE e.group_id = @groupId AND e.deleted_at IS NULL
+              AND (@before::uuid IS NULL
+                   OR (e.occurred_at, e.id) < (SELECT b.occurred_at, b.id FROM expenses b WHERE b.id = @before))
+            ORDER BY e.occurred_at DESC, e.id DESC
+            LIMIT @take
+            """,
+            new { groupId, before, take })).ToList();
+
+        // 分攤一次查完，不要每筆費用查一次；順序和新增費用的回應一樣（member_id 由小到大）
+        var splits = (await conn.QueryAsync<SplitRow>(
+            """
+            SELECT s.expense_id AS ExpenseId, s.member_id AS MemberId, m.display_name AS DisplayName, s.share
+            FROM expense_splits s JOIN group_members m ON m.id = s.member_id
+            WHERE s.expense_id = ANY(@ids)
+            ORDER BY s.member_id
+            """,
+            new { ids = rows.Select(r => r.Id).ToArray() }))
+            .ToLookup(s => s.ExpenseId, s => new ExpenseSplitResponse(s.MemberId, s.DisplayName, s.Share));
+
+        return Results.Ok(rows.Select(r => new ExpenseResponse(
+            r.Id, groupId, r.OpId, r.PayerId, r.Amount, currency.Trim(), r.Version,
+            r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description)));
     }
 
     private static Task<OpRow?> FindOp(NpgsqlConnection conn, Guid opId) =>
@@ -192,6 +270,12 @@ public static class ExpenseEndpoints
         var utcTicks = value.UtcTicks;
         return new DateTimeOffset(utcTicks - utcTicks % 10, TimeSpan.Zero);
     }
+
+    private sealed record ExpenseRow(
+        Guid Id, Guid OpId, Guid PayerId, long Amount, int Version,
+        DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description);
+
+    private sealed record SplitRow(Guid ExpenseId, Guid MemberId, string DisplayName, long Share);
 
     private sealed record MemberRow(Guid Id, string DisplayName);
 
