@@ -294,11 +294,13 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .line-pay-icon svg { width: 26px; height: 26px; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
+.add-row select { flex: none; width: auto; }
 .pick-list { display: grid; gap: 4px; }
 .pick-list button { width: 100%; border: 1px solid var(--line); background: none; font: inherit; text-align: left; cursor: pointer; }
 
 .steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
-.steps .btn { margin-left: 6px; vertical-align: middle; }
+.steps a.btn { margin-left: 6px; vertical-align: middle; }
+.steps section { margin-top: 6px; }
 dialog details summary { cursor: pointer; }
 
 /* 每一筆的修改、刪除 */

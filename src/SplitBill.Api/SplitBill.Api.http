@@ -289,6 +289,13 @@ LINE錢包
 商店：測試商店
 金額：NT$ 100
 
+### iPhone 的捷徑用 JSON 送
+POST {{host}}/inbox
+Authorization: Bearer {{phone.response.body.$.token}}
+Content-Type: application/json
+
+{ "title": "LINE錢包", "text": "付款完成\n商店：測試商店\n金額：NT$ 200" }
+
 ### 自己的待確認。記帳時在新增費用帶 "inboxItemId"；不用分帳用 POST /me/inbox/{id}/skip
 GET {{host}}/me/inbox
 
