@@ -129,6 +129,30 @@ Content-Type: application/json
   "occurredTz": "Asia/Taipei"
 }
 
+### 日圓換台幣的匯率（群組沒訂就查那天的市場匯率；查不到回 503）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/rates/JPY?date=2026-12-20
+
+### 用日圓付的費用：不帶 amount，由伺服器換算（3000 × 0.21 = 630）
+POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
+Content-Type: application/json
+
+{
+  "opId": "{{$guid}}",
+  "payerId": "{{createGroup.response.body.$.members[0].id}}",
+  "foreign": { "currency": "JPY", "amount": 3000, "rate": 0.21 },
+  "participantIds": [
+    "{{createGroup.response.body.$.members[0].id}}",
+    "{{createGroup.response.body.$.members[1].id}}"
+  ],
+  "description": "拉麵"
+}
+
+### 訂群組的日圓匯率：日圓費用全部重算。rate 帶 null = 之後改回市場匯率
+PUT {{host}}/groups/{{createGroup.response.body.$.id}}/rates/JPY
+Content-Type: application/json
+
+{ "opId": "{{$guid}}", "rate": 0.215 }
+
 ### 付款人沒參與：小明付 1001，只有小華、阿美分（餘數 1 給兩人中 member_id 較小者）
 # 沒給 occurredAt / occurredTz → occurredAt = 收到時間，occurredTz 預設 Asia/Taipei
 POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses

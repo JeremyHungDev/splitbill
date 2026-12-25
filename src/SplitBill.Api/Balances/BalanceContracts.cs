@@ -13,10 +13,16 @@ public record SettlementResponse(
     Guid ToMemberId, string ToDisplayName,
     long Amount);
 
+/// <summary>群組用到（或訂過匯率）的其他幣別。</summary>
+/// <param name="Rate">群組自己訂的匯率；null = 沒訂，新增費用時用市場匯率</param>
+/// <param name="MinRate">已經記的費用裡最低的匯率；沒有費用時為 null</param>
+public record CurrencyUsageResponse(string Currency, int ExpenseCount, decimal TotalAmount, decimal? Rate, decimal? MinRate, decimal? MaxRate);
+
 public record GroupBalanceResponse(
     Guid GroupId,
     string Currency,
     int ExpenseCount,
     long TotalAmount,
     IReadOnlyList<MemberBalanceResponse> Members,
-    IReadOnlyList<SettlementResponse> Settlements);
+    IReadOnlyList<SettlementResponse> Settlements,
+    IReadOnlyList<CurrencyUsageResponse> OtherCurrencies);

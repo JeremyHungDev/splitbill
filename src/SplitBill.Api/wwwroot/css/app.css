@@ -363,6 +363,10 @@ dialog details summary { cursor: pointer; }
 .arrow svg { width: 100%; height: 12px; }
 
 .month-actions { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); }
+.rates { list-style: none; margin: 0; padding: 0; }
+.rates li { display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 20px; border-bottom: 1px solid var(--line); }
+.rates li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rates .name { font-weight: 600; font-variant-numeric: tabular-nums; }
 .repay-empty { padding: 14px 20px; }
 .repayments { list-style: none; margin: 0; padding: 0; }
 .repayments li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; align-items: center; padding: 8px 14px 8px 20px; border-bottom: 1px solid var(--line); }
@@ -439,6 +443,13 @@ input:focus, select:focus { outline: none; border-color: var(--brand); box-shado
 .hero-fields > input:focus { box-shadow: none; border-bottom: 2px solid var(--brand); }
 .money-input { display: flex; align-items: baseline; gap: 6px; border-bottom: 1px solid var(--input-line); }
 .money-input:focus-within { border-bottom: 2px solid var(--brand); }
+.money-input select { flex: none; width: auto; field-sizing: content; border: 0; padding: 4px 2px; font-weight: 600; color: var(--muted); box-shadow: none !important; background: none; cursor: pointer; }
+.money-input input { min-width: 0; }
+.rate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.rate-row[hidden] { display: none; }
+.rate-row input { width: 7em; padding: 4px 8px; }
+.rate-row strong { margin-left: auto; color: var(--brand-dark); font-variant-numeric: tabular-nums; }
+.rate-row [data-rate-hint] { flex-basis: 100%; }
 .money-input span { font-size: 1.2rem; color: var(--muted); font-weight: 600; }
 .money-input input { border: 0; font-size: 1.8rem; font-weight: 700; padding: 2px; box-shadow: none !important; }
 

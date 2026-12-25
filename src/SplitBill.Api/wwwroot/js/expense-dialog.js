@@ -6,7 +6,7 @@ import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
 import { sendOnce } from './send-once.js';
 import { INBOX_CURRENCY } from './inbox.js';
-import { $, esc, money, currencySymbol, avatar, activeMembers, browserTz, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
+import { $, esc, money, paidText, currencyName, currencyOptions, rateText, parseNumber, avatar, activeMembers, browserTz, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
 
 const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
 const RECEIPT_OFFSET = '+08:00';
@@ -48,17 +48,21 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
   let invoiceKey = null;
   let doneKeys = new Set();
   let autofilled = {};
+  let filledRate = null;             // 自動帶入的匯率；使用者改過就不再覆蓋
+  let rateDate = null;               // 帶入的是哪一天的匯率，消費日期改了要重查
+  let rateRequest = 0;
   let inboxItemId = inboxItem?.id;   // 記好一筆就清掉：同一張照片接著記的其他發票和它無關
 
   for (const input of receiptInputs) {
     input.addEventListener('change', () => { if (input.files[0]) upload(input.files[0]); });
   }
   if (inboxItem) {
-    autofill('amount', group.currency === INBOX_CURRENCY ? inboxItem.amount?.toString() : null);
+    autofillAmount(inboxItem.amount, INBOX_CURRENCY);
     autofill('description', inboxItem.merchant);
     autofill('occurredAt', toLocalTime(inboxItem.occurredAt, browserTz));
     $('[data-time-hint]', form).textContent = '已帶入付款時間';
   }
+  field('currency').addEventListener('change', currencyChanged);
   form.addEventListener('input', refresh);
   const unchangedTime = existing && field('occurredAt').value;   // 瀏覽器正規化後的值，用來判斷時間有沒有改
   const original = existing && JSON.stringify(readForm());
@@ -86,7 +90,9 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     if (!local && !existing) delete time.occurredAt;
     return {
       payerId: String(data.get('payerId')),
-      amount: Number(String(data.get('amount')).replace(/,/g, '')),
+      ...(isForeign()
+        ? { foreign: { currency: field('currency').value, amount: parseNumber(data.get('amount')), rate: parseNumber(data.get('rate')) } }
+        : { amount: parseNumber(data.get('amount')) }),
       participantIds: data.getAll('participantIds').map(String).sort(),
       ...time,
       ...(description ? { description } : {}),
@@ -102,11 +108,17 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     return { occurredAt, occurredTz: existing.occurredTz };
   }
 
-  const content = (expense) => ({ groupId: group.id, ...expense, ...(existing ? { id: existing.id, version: existing.version } : {}) });
+  function content(expense) {
+    return { groupId: group.id, ...expense, ...(existing ? { id: existing.id, version: existing.version } : {}) };
+  }
 
   // 每次內容有變就更新：每人分攤預覽、送出按鈕是「儲存」還是「重送」
   function refresh() {
-    updateSplitPreview(form, group);
+    if (isForeign() && filledRate !== null && field('rate').value === filledRate && field('occurredAt').value.slice(0, 10) !== rateDate) loadRate();
+    const amount = convertedAmount();
+    $('[data-converted]', form).textContent = isForeign() && amount > 0 ? `= ${money(amount, group.currency)}` : '';
+    if (filledRate !== null && field('rate').value !== filledRate) $('[data-rate-hint]', form).textContent = '自己填的匯率，只用在這一筆';
+    updateSplitPreview(form, group, amount);
     const isRetry = once.isRetry(content(readForm()));
     $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : `時區 ${existing?.occurredTz ?? (receipt ? RECEIPT_TZ : browserTz)}`;
     const button = $('[data-submit]', form);
@@ -117,7 +129,13 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
   async function submit() {
     setStatus('');
     const expense = readForm();
-    if (!Number.isInteger(expense.amount) || expense.amount <= 0) throw new api.ApiError(400, '', { amount: ['請輸入正整數金額'] });
+    if (expense.foreign) {
+      const { amount, rate } = expense.foreign;
+      if (!(amount > 0)) throw new api.ApiError(400, '', { amount: ['請輸入金額'] });
+      if (!(rate > 0)) throw new api.ApiError(400, '', { rate: ['請填匯率'] });
+    } else if (!Number.isInteger(expense.amount) || expense.amount <= 0) {
+      throw new api.ApiError(400, '', { amount: ['請輸入正整數金額'] });
+    }
     if (expense.participantIds.length === 0) throw new api.ApiError(400, '', { participantIds: ['至少選一位參與者'] });
 
     if (existing && JSON.stringify(expense) === original && !once.isRetry(content(expense))) return true;   // 什麼都沒改
@@ -133,20 +151,89 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
       throw err;
     }
     onRecorded(recorded);
+    if (!existing) rememberCurrency(group, field('currency').value);
     inboxItemId = undefined;
 
     const next = receipt ? markCurrentInvoiceDone() : -1;
     if (next < 0) return true;
     // 同一張照片還有沒記的發票：留著照片，換下一張（付款人、參與者不變）
     selectInvoice(next);
-    setStatus(`已記錄 ${money(recorded.amount, recorded.currency)}。接著記第 ${next + 1} 張發票（共 ${receipt.invoices.length} 張），確認後再儲存。`);
+    setStatus(`已記錄 ${paidText(recorded)}。接著記第 ${next + 1} 張發票（共 ${receipt.invoices.length} 張），確認後再儲存。`);
     form.scrollIntoView({ block: 'start' });
     return false;
   }
 
   function setStatus(text) { $('[data-status]', form).textContent = text; }
 
+  // ---------- 幣別和匯率 ----------
+
+  function isForeign() { return field('currency').value !== group.currency; }
+
+  // 換算成結算幣別（預覽用，實際以伺服器算的為準）；toPrecision 先去掉浮點數的零頭
+  function convertedAmount() {
+    const amount = parseNumber(field('amount').value);
+    return isForeign() ? Math.round(Number((amount * parseNumber(field('rate').value)).toPrecision(14))) : amount;
+  }
+
+  function showCurrency() {
+    const foreign = isForeign();
+    $('.rate-row', form).hidden = !foreign;
+    $('[data-rate-unit]', form).textContent = `1 ${currencyName(field('currency').value)} =`;
+    const amount = field('amount');
+    amount.inputMode = foreign ? 'decimal' : 'numeric';   // 結算幣別只記整數，其他幣別可以有兩位小數
+    amount.pattern = foreign ? '[0-9,]*[.]?[0-9]{0,2}' : '[0-9,]*';
+  }
+
+  function currencyChanged() {
+    showCurrency();
+    filledRate = null;
+    field('rate').value = '';
+    $('[data-rate-hint]', form).textContent = '';
+    $('[data-error="rate"]', form).textContent = '';
+    rateRequest++;
+    if (existing?.foreign?.currency === field('currency').value) field('rate').value = rateText(existing.foreign.rate);
+    else if (isForeign()) loadRate();
+    if (receipt) renderReceipt();
+    refresh();
+  }
+
+  async function loadRate() {
+    const mine = ++rateRequest;
+    const currency = field('currency').value;
+    const hint = $('[data-rate-hint]', form);
+    rateDate = field('occurredAt').value.slice(0, 10);
+    hint.textContent = '查匯率…';
+    let text;
+    let rate = null;
+    try {
+      const found = await api.getRate(group.id, currency, rateDate);
+      rate = rateText(found.rate);
+      text = found.source === 'group' ? '群組訂的匯率，可以改' : `${found.date.slice(5).replace('-', '/')} 的市場匯率，可以改`;
+    } catch (err) {
+      if (!(err instanceof api.ApiError)) throw err;
+      text = '查不到匯率，請自己填';
+    }
+    if (mine !== rateRequest) return;   // 等的時候又換了幣別或日期
+    const input = field('rate');
+    if (input.value !== '' && input.value !== filledRate) return;   // 等的時候使用者自己填了
+    input.value = rate ?? '';
+    filledRate = rate;
+    hint.textContent = text;
+    refresh();
+  }
+
   // ---------- 自動帶入 ----------
+
+  // 金額和它的幣別一起帶入：使用者已經自己填了金額，就都不動
+  function autofillAmount(amount, currency, force) {
+    const input = field('amount');
+    const keep = !force && (amount == null || (input.value !== '' && input.value !== autofilled.amount));
+    if (keep) return;
+    autofill('amount', amount?.toString(), force);
+    if (amount == null || field('currency').value === currency) return;
+    field('currency').value = currency;
+    currencyChanged();
+  }
 
   // 欄位是空的、或還是上次自動帶入的值，才覆蓋（使用者自己改過就不動）。
   // force：換到另一張發票，整組換成那張的值（沒有的欄位清空）
@@ -160,8 +247,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
   function fillFromInvoice(force) {
     const index = currentIndex();
     const s = index >= 0 ? receipt.invoices[index].summary : null;
-    const sameCurrency = group.currency === RECEIPT_CURRENCY;
-    autofill('amount', sameCurrency ? s?.totalAmount?.toString() : null, force);
+    autofillAmount(s?.totalAmount, s && currencyOf(receipt.invoices[index]), force);
     autofill('description', s?.merchantName, force);
     const hint = $('[data-time-hint]', form);
     if (s?.issuedAt) {
@@ -247,6 +333,8 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
 
   // 發票的識別：發票號碼；文字和 QR 都沒讀到號碼時用位置
   function keyOf(invoice, i) { return invoice.summary.invoiceNumber ?? `#${i}`; }
+  // 台灣的發票一定是台幣；國外的收據看不出來，當成目前選的幣別
+  function currencyOf({ eInvoice, summary }) { return eInvoice || summary.invoiceNumber ? RECEIPT_CURRENCY : field('currency').value; }
   function currentIndex() { return receipt.invoices.findIndex((inv, i) => keyOf(inv, i) === invoiceKey); }
 
   // 收到（或更新了）收據：同一張照片時保留目前選的發票和已記好的；換照片就從頭來
@@ -307,7 +395,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
         const button = el('button', { type: 'button' },
           el('span', { textContent: `${i + 1}.` }),
           el('span', { className: 'name', textContent: s.merchantName ?? (s.sellerBan ? `統編 ${s.sellerBan}` : s.invoiceNumber ?? '（沒讀到）') }),
-          el('span', { className: 'amt', textContent: s.totalAmount != null ? money(s.totalAmount, RECEIPT_CURRENCY) : '' }));
+          el('span', { className: 'amt', textContent: s.totalAmount != null ? money(s.totalAmount, currencyOf(inv)) : '' }));
         button.setAttribute('aria-current', String(i === index));
         button.classList.toggle('is-done', doneKeys.has(keyOf(inv, i)));
         button.addEventListener('click', () => { setStatus(''); selectInvoice(i); });
@@ -339,7 +427,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
       ['發票號碼', s.invoiceNumber],
       ['開立時間', s.issuedAt ? s.issuedAt.slice(0, 19).split('T') : s.issuedOn],
       ['賣方統編', s.sellerBan],
-      ['總計', s.totalAmount != null ? money(s.totalAmount, RECEIPT_CURRENCY) : null],
+      ['總計', s.totalAmount != null ? money(s.totalAmount, currencyOf(invoices[index])) : null],
     ].filter(([, value]) => value);
     if (facts.length) {
       info.append(el('dl', { className: 'receipt-facts' }, ...facts.flatMap(([label, value]) => [
@@ -360,13 +448,22 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     for (const w of s.warnings) line(w, 'warn');
     if (doneKeys.has(invoiceKey)) line('這張已經記過了；再儲存會多記一筆', 'warn');
 
-    const sameCurrency = group.currency === RECEIPT_CURRENCY;
-    if (s.totalAmount != null && !sameCurrency) line(`發票金額是台幣，這個群組用 ${group.currency}，請自己換算後填金額`, 'warn');
-    const filled = [s.totalAmount != null && sameCurrency && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn) && '時間'].filter(Boolean);
+    const filled = [s.totalAmount != null && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn) && '時間'].filter(Boolean);
     if (filled.length) line(`已帶入${filled.join('、')}，可以再修改`, 'muted');
   }
 
+  showCurrency();
+  if (isForeign() && !existing) loadRate();
   refresh();
+}
+
+// 上次在這個群組用的幣別（旅行時會連續記好幾筆同樣的幣別），只記在這個瀏覽器
+const currencyKey = (group) => `splitbill.currency.${group.id}`;
+function rememberCurrency(group, currency) {
+  try { localStorage.setItem(currencyKey(group), currency); } catch { /* 不能存就每次從結算幣別開始 */ }
+}
+function lastCurrency(group) {
+  try { return localStorage.getItem(currencyKey(group)) ?? group.currency; } catch { return group.currency; }
 }
 
 const TIME_HINT = '留空 = 儲存的時間';
@@ -400,8 +497,15 @@ function formHtml(group, existing) {
       <div class="hero-fields">
         <input name="description" maxlength="100" autocomplete="off" placeholder="說明，例如：晚餐（選填）" aria-label="說明" value="${esc(existing?.description ?? '')}">
         <span class="field-error" data-error="description"></span>
-        <div class="money-input"><span>${esc(currencySymbol(group.currency).trim())}</span><input name="amount" inputmode="numeric" pattern="[0-9,]*" autocomplete="off" placeholder="0" aria-label="金額" value="${existing?.amount ?? ''}" required></div>
+        <div class="money-input"><select name="currency" aria-label="幣別">${currencyOptions(existing ? existing.foreign?.currency ?? group.currency : lastCurrency(group), group.currency)}</select><input name="amount" autocomplete="off" placeholder="0" aria-label="金額" value="${existing?.foreign?.amount ?? existing?.amount ?? ''}" required></div>
         <span class="field-error" data-error="amount"></span>
+        <span class="field-error" data-error="currency"></span>
+        <div class="rate-row" hidden>
+          <span data-rate-unit></span><input name="rate" inputmode="decimal" pattern="[0-9,]*[.]?[0-9]*" autocomplete="off" aria-label="匯率" value="${existing?.foreign ? rateText(existing.foreign.rate) : ''}"><span>${esc(currencyName(group.currency))}</span>
+          <strong data-converted></strong>
+          <span class="muted small" data-rate-hint></span>
+        </div>
+        <span class="field-error" data-error="rate"></span>
       </div>
       <div class="row">
         <label>付款人
@@ -432,9 +536,9 @@ function formHtml(group, existing) {
     </form>`;
 }
 
-function updateSplitPreview(form, group) {
+// amount：換算成結算幣別後的金額
+function updateSplitPreview(form, group, amount) {
   const data = new FormData(form);
-  const amount = Number(String(data.get('amount') ?? '').replace(/,/g, ''));
   const payerId = String(data.get('payerId'));
   const ids = data.getAll('participantIds').map(String);
   form.querySelectorAll('[data-share]').forEach((node) => (node.textContent = ''));

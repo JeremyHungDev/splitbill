@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using SplitBill.Api.Currencies;
 
 namespace SplitBill.Api.Balances;
 
@@ -85,14 +86,35 @@ public static class BalanceEndpoints
             .Select(t => new SettlementResponse(t.From, names[t.From], t.To, names[t.To], t.Amount))
             .ToList();
 
+        // 只用來顯示匯率，不參與上面的計算
+        var otherCurrencies = (await conn.QueryAsync<CurrencyRow>(
+            """
+            SELECT COALESCE(e.currency, r.currency) AS Currency, COALESCE(e.n, 0)::int AS ExpenseCount, COALESCE(e.total, 0) AS TotalAmount,
+                   r.rate AS Rate, e.min_rate AS MinRate, e.max_rate AS MaxRate
+            FROM (SELECT original_currency AS currency, COUNT(*) AS n, SUM(original_amount) AS total,
+                         MIN(exchange_rate) AS min_rate, MAX(exchange_rate) AS max_rate
+                  FROM expenses WHERE group_id = @groupId AND deleted_at IS NULL AND original_currency IS NOT NULL
+                  GROUP BY original_currency) e
+            FULL JOIN (SELECT currency, rate FROM group_rates WHERE group_id = @groupId) r ON r.currency = e.currency
+            ORDER BY 1
+            """,
+            new { groupId }))
+            .Select(c => new CurrencyUsageResponse(c.Currency, c.ExpenseCount, Foreign.Trim(c.TotalAmount), Trim(c.Rate), Trim(c.MinRate), Trim(c.MaxRate)))
+            .ToList();
+
         return Results.Ok(new GroupBalanceResponse(
             groupId,
             currency.Trim(),
             rows.FirstOrDefault()?.ExpenseCount ?? 0,
             rows.FirstOrDefault()?.TotalAmount ?? 0,
             members,
-            settlements));
+            settlements,
+            otherCurrencies));
+
+        static decimal? Trim(decimal? value) => value is { } v ? Foreign.Trim(v) : null;
     }
+
+    private sealed record CurrencyRow(string Currency, int ExpenseCount, decimal TotalAmount, decimal? Rate, decimal? MinRate, decimal? MaxRate);
 
     private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, long Repaid, long Received, int ExpenseCount, long TotalAmount);
 }

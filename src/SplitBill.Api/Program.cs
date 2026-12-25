@@ -1,6 +1,7 @@
 using Npgsql;
 using Scalar.AspNetCore;
 using SplitBill.Api.Balances;
+using SplitBill.Api.Currencies;
 using SplitBill.Api.Expenses;
 using SplitBill.Api.Groups;
 using SplitBill.Api.Identity;
@@ -19,6 +20,10 @@ builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
 // 收據照片文字辨識：本機 Ollama（設定 Ollama__BaseUrl 才啟用；雲端模型會被拒絕）
 builder.Services.Configure<OllamaOptions>(builder.Configuration.GetSection("Ollama"));
 builder.Services.AddHttpClient<ReceiptTextReader>(client => client.Timeout = Timeout.InfiniteTimeSpan);   // 逾時由 ReceiptTextReader 自己控制
+
+// 市場匯率：新增外幣費用時自動帶入
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<MarketRates>();
 
 var app = builder.Build();
 
@@ -53,6 +58,7 @@ app.MapMemberEndpoints();
 app.MapExpenseEndpoints();
 app.MapExpenseChangeEndpoints();
 app.MapBalanceEndpoints();
+app.MapRateEndpoints();
 app.MapRepaymentEndpoints();
 app.MapRepaymentChangeEndpoints();
 app.MapReceiptEndpoints();

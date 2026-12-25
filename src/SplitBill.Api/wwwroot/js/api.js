@@ -93,6 +93,11 @@ export const createRepayment = async (groupId, repayment) => (await postJson(`/g
 
 export const getBalances = (groupId) => get(`/groups/${groupId}/balances`);
 
+/** 這個幣別換成結算幣別的匯率，{ rate, source: 'group' | 'market', date }。date：消費日期，空白 = 最新的。查不到丟 ApiError(503) */
+export const getRate = (groupId, currency, date) => get(`/groups/${groupId}/rates/${currency}${date ? `?${new URLSearchParams({ date })}` : ''}`);
+/** 訂群組的匯率並重算這個幣別的費用；rate = null：不再用自己訂的（已經記的不變） */
+export const setRate = (groupId, currency, opId, rate) => change(`/groups/${groupId}/rates/${currency}`, { opId, rate }, 'PUT');
+
 /** 上傳收據照片，伺服器會讀 QR Code。同一張照片重傳不會存成兩份 */
 export async function uploadReceipt(groupId, file) {
   const form = new FormData();

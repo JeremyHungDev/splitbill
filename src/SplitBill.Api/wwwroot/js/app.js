@@ -1,8 +1,9 @@
 import * as api from './api.js';
 import { icon } from './icons.js';
-import { $, esc, money, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
+import { $, esc, money, paidText, currencyName, currencyOptions, rateText, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
+import { openRateDialog } from './rate-dialog.js';
 import { sendOnce } from './send-once.js';
 import { showNotice, showUndo } from './toast.js';
 import { inboxHtml, inboxLabel, openGroupPicker, openPhoneDialog } from './inbox.js';
@@ -254,7 +255,7 @@ async function renderGroup(group, isCurrent) {
   $('#main').innerHTML = `
     ${groupHead(group, 'expenses')}
     ${recorded && !expenses.some((e) => e.id === recorded.id)
-      ? `<p class="list-note status-ok">已${recorded.version > 1 ? '修改' : '記錄'} ${esc(recorded.description ?? '')} ${money(recorded.amount, recorded.currency)}。消費日期比較早，排在列表後面。</p>` : ''}
+      ? `<p class="list-note status-ok">已${recorded.version > 1 ? '修改' : '記錄'} ${esc(recorded.description ?? '')} ${paidText(recorded)}。消費日期比較早，排在列表後面。</p>` : ''}
     ${expenses.length === 0 ? `
       <div class="empty">
         <h2>還沒有任何費用</h2>
@@ -284,7 +285,7 @@ async function renderGroup(group, isCurrent) {
       <dl class="stats">
         <dt>總支出</dt><dd>${money(balances.totalAmount, balances.currency)}</dd>
         <dt>費用筆數</dt><dd>${balances.expenseCount}</dd>
-        <dt>幣別</dt><dd>${esc(group.currency)}</dd>
+        <dt>結算幣別</dt><dd>${esc(group.currency)}</dd>
       </dl>
     </section>
   `;
@@ -370,7 +371,7 @@ function expenseRow(e, p, group, highlight) {
           <span class="exp-icon">${ICON_RECEIPT}</span>
           <span class="exp-main">
             <span class="exp-desc">${e.description ? esc(e.description) : '<span class="muted">（沒有說明）</span>'}</span>
-            <span class="muted small">${esc(payer)} 付了 ${money(e.amount, e.currency)}</span>
+            <span class="muted small">${esc(payer)} 付了 ${paidText(e)}</span>
           </span>
           <span class="exp-side">
             <span class="muted small">${n} 人分攤</span>
@@ -384,6 +385,7 @@ function expenseRow(e, p, group, highlight) {
           </ul>
           <p class="muted small">
             ${p.year}/${p.month}/${p.day} ${p.time}（${esc(e.occurredTz)}）
+            ${e.foreign ? `· 匯率 ${rateText(e.foreign.rate)}` : ''}
             ${e.receiptId ? `· <a href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo>收據照片</a>` : ''}
           </p>
           <div class="row-actions">
@@ -420,6 +422,22 @@ async function renderSettle(group, isCurrent) {
             </span>
             <span class="party">${avatar(s.toDisplayName)}<span>${esc(s.toDisplayName)}</span></span>
             <button class="btn btn-secondary btn-icon tip-end" data-repay="${i}" data-tip="記錄還款" aria-label="記錄還款：${esc(s.fromDisplayName)} 付給 ${esc(s.toDisplayName)}">${icon('banknote')}</button>
+          </li>`).join('')}
+      </ul>`}
+    ${balances.otherCurrencies.length === 0 ? '' : `
+      <h3 class="month">匯率</h3>
+      <ul class="rates">
+        ${balances.otherCurrencies.map((o) => `
+          <li data-currency="${esc(o.currency)}">
+            <div>
+              <div class="name">1 ${esc(currencyName(o.currency))} = ${rateRange(o)} ${esc(currencyName(c))}</div>
+              <div class="muted small">${o.rate !== null ? '群組訂的匯率' : '每筆消費當天的市場匯率，或自己填的'}${o.expenseCount ? ` · ${o.expenseCount} 筆，共 ${money(o.totalAmount, o.currency)}` : ''}</div>
+              <span class="field-error" role="alert"></span>
+            </div>
+            <span class="row-actions">
+              ${o.rate !== null ? `<button type="button" class="icon-btn icon-btn-sm tip-end" data-clear-rate data-tip="之後改用市場匯率" aria-label="${esc(currencyName(o.currency))}之後改用市場匯率">${icon('undo')}</button>` : ''}
+              <button type="button" class="icon-btn icon-btn-sm tip-end" data-set-rate data-tip="自訂匯率" aria-label="自訂${esc(currencyName(o.currency))}匯率">${icon('pencil')}</button>
+            </span>
           </li>`).join('')}
       </ul>`}
     <h3 class="month month-actions">還款紀錄${activeMembers(group).length > 1 ? `<button class="icon-btn icon-btn-sm tip-end" data-repay data-tip="記錄其他還款" aria-label="記錄其他還款">${icon('plus')}</button>` : ''}</h3>
@@ -470,6 +488,17 @@ async function renderSettle(group, isCurrent) {
       offerUndo(group, 'Repayment', `已記錄 ${repaymentLabel(r)}`, [r]);
     }));
   }
+  $('.rates')?.addEventListener('click', (ev) => {
+    const button = ev.target.closest('[data-set-rate], [data-clear-rate]');
+    if (!button) return;
+    const usage = balances.otherCurrencies.find((o) => o.currency === button.closest('[data-currency]').dataset.currency);
+    if (button.matches('[data-set-rate]')) {
+      openRateDialog(group, usage, ({ rate, recalculated }) => {
+        showNotice(recalculated.length ? `已用匯率 ${rateText(rate)} 重算 ${recalculated.length} 筆${currencyName(usage.currency)}費用` : `已訂匯率 ${rateText(rate)}`);
+        refreshGroup(group);
+      });
+    } else clearRate(group, usage.currency, button);
+  });
   $('.repayments')?.addEventListener('click', (ev) => {
     const button = ev.target.closest('[data-edit], [data-delete]');
     if (!button) return;
@@ -477,6 +506,29 @@ async function renderSettle(group, isCurrent) {
     if (button.matches('[data-edit]')) editRepayment(group, repayment);
     else remove(group, 'Repayment', repayment, repaymentLabel(repayment), button);
   });
+}
+
+// 已經記的費用用過的匯率；有高有低時列出範圍
+function rateRange({ rate, minRate, maxRate }) {
+  if (minRate === null) return rateText(rate);
+  return minRate === maxRate ? rateText(minRate) : `${rateText(minRate)}–${rateText(maxRate)}`;
+}
+
+const clearRateOnce = sendOnce('rate-clear');
+async function clearRate(group, currency, button) {
+  const error = $('.field-error', button.closest('li'));
+  error.textContent = '';
+  button.disabled = true;
+  try {
+    await clearRateOnce.send({ groupId: group.id, currency }, (opId) => api.setRate(group.id, currency, opId, null));
+  } catch (err) {
+    if (!(err instanceof api.ApiError)) throw err;
+    button.disabled = false;
+    error.textContent = err.status === 0 || err.status >= 500 ? '沒有收到確認，請再按一次' : err.message;
+    return;
+  }
+  showNotice(`之後新增的${currencyName(currency)}費用改用市場匯率，已經記的不變`);
+  refreshGroup(group);
 }
 
 function repaidLabel(m, currency) {
@@ -663,10 +715,9 @@ async function openNewGroup() {
         <input name="name" maxlength="100" placeholder="例如：沖繩五日遊" required>
         <span class="field-error" data-error="name"></span>
       </label>
-      <label>幣別
-        <select name="currency">
-          ${['TWD', 'JPY', 'USD', 'EUR', 'HKD', 'KRW'].map((c) => `<option>${c}</option>`).join('')}
-        </select>
+      <label>結算幣別
+        <select name="currency">${currencyOptions('TWD')}</select>
+        <span class="muted small">最後用這個幣別算清；記帳時每筆可以選別的幣別</span>
         <span class="field-error" data-error="currency"></span>
       </label>
       <fieldset>
@@ -722,7 +773,7 @@ function openNewExpense() {
 
 const undoOnce = sendOnce('undo');
 const deleteOnce = sendOnce('delete');
-const expenseLabel = (e) => `${e.description ?? '費用'} ${money(e.amount, e.currency)}`;
+const expenseLabel = (e) => `${e.description ?? '費用'} ${paidText(e)}`;
 const repaymentLabel = (r) => `${r.fromDisplayName} 付給 ${r.toDisplayName} ${money(r.amount, r.currency)}`;
 
 /** 還在這個群組的畫面上才重畫（復原時使用者可能已經換到別頁） */
@@ -771,8 +822,8 @@ function editExpense(group, before) {
   openExpenseDialog(group, (after) => {
     justRecorded = after;
     refreshGroup(group);
-    const { payerId, amount, occurredAt, occurredTz, receiptId, description } = before;
-    const content = { version: after.version, payerId, amount, participantIds: before.splits.map((s) => s.memberId), occurredAt, occurredTz, receiptId, description };
+    const { payerId, amount, foreign, occurredAt, occurredTz, receiptId, description } = before;
+    const content = { version: after.version, payerId, ...(foreign ? { foreign } : { amount }), participantIds: before.splits.map((s) => s.memberId), occurredAt, occurredTz, receiptId, description };
     showUndo(`已修改 ${expenseLabel(after)}`,
       () => undoOnce.send({ id: after.id, ...content }, (opId) => api.updateExpense(group.id, after.id, { opId, ...content })),
       () => refreshGroup(group));

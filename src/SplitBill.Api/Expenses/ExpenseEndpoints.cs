@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.Extensions.Options;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 using Npgsql;
+using SplitBill.Api.Currencies;
 using SplitBill.Api.Identity;
 using SplitBill.Api.Inbox;
 using SplitBill.Api.Ops;
@@ -33,13 +34,14 @@ public static class ExpenseEndpoints
     public const int MaxDescriptionLength = 100;
 
     /// <summary>
-    /// 正規化後的請求內容（算雜湊用）。新加的選填欄位（receiptId、description、inboxItemId）只有帶了才放進去、
+    /// 正規化後的請求內容（算雜湊用）。新加的選填欄位（receiptId、description、inboxItemId、foreign）只有帶了才放進去、
     /// 一律接在最後：沒帶時序列化結果必須和加這些欄位之前一模一樣，
     /// 不然舊 op 的雜湊全部對不上，重送會從「重播」變成 409。
     /// 不能用 JsonNode 組：日期字串經過 JsonNode 再輸出時，「+08:00」的 + 會被跳脫成 +，位元組就不同了。
     /// </summary>
     public static string BuildPayload(Guid groupId, Guid payerId, long amount, IEnumerable<Guid> participantIds,
-        DateTimeOffset? occurredAt, string? occurredTz, Guid? receiptId, string? description, Guid? inboxItemId = null)
+        DateTimeOffset? occurredAt, string? occurredTz, Guid? receiptId, string? description, Guid? inboxItemId = null,
+        Foreign? foreign = null)
     {
         var options = JsonSerializerOptions.Web;
         var sortedParticipants = participantIds.Select(p => p.ToString()).Order(StringComparer.Ordinal).ToList();
@@ -49,6 +51,7 @@ public static class ExpenseEndpoints
         if (receiptId is not null) json.Append(",\"receiptId\":").Append(JsonSerializer.Serialize(receiptId.Value, options));
         if (description is not null) json.Append(",\"description\":").Append(JsonSerializer.Serialize(description, options));
         if (inboxItemId is not null) json.Append(",\"inboxItemId\":").Append(JsonSerializer.Serialize(inboxItemId.Value, options));
+        if (foreign is not null) json.Append(",\"foreign\":").Append(JsonSerializer.Serialize(new { foreign.Currency, foreign.Amount, foreign.Rate }, options));
         return json.Append('}').ToString();
     }
 
@@ -83,6 +86,7 @@ public static class ExpenseEndpoints
 
         var members = await Changes.LockMembers(conn, tx, groupId);
         errors = await ValidateMembers(conn, tx, groupId, input, members, alreadyIn: []);
+        if (ForeignProblem(input, currency.Trim()) is { } foreignProblem) errors["currency"] = [foreignProblem];
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
@@ -107,14 +111,17 @@ public static class ExpenseEndpoints
 
         await conn.ExecuteAsync(
             """
-            INSERT INTO expenses (id, group_id, op_id, payer_id, amount, version, occurred_at, occurred_tz, received_at, receipt_id, description)
-            VALUES (@Id, @GroupId, @OpId, @PayerId, @Amount, @Version, @OccurredAt, @OccurredTz, @ReceivedAt, @ReceiptId, @Description)
+            INSERT INTO expenses (id, group_id, op_id, payer_id, amount, version, occurred_at, occurred_tz, received_at, receipt_id, description,
+                                  original_currency, original_amount, exchange_rate)
+            VALUES (@Id, @GroupId, @OpId, @PayerId, @Amount, @Version, @OccurredAt, @OccurredTz, @ReceivedAt, @ReceiptId, @Description,
+                    @ForeignCurrency, @ForeignAmount, @ForeignRate)
             """,
             new
             {
                 expense.Id, expense.GroupId, expense.OpId, expense.PayerId, expense.Amount, expense.Version,
                 OccurredAt = expense.OccurredAt.UtcDateTime, expense.OccurredTz, ReceivedAt = expense.ReceivedAt.UtcDateTime,
                 expense.ReceiptId, expense.Description,
+                ForeignCurrency = expense.Foreign?.Currency, ForeignAmount = expense.Foreign?.Amount, ForeignRate = expense.Foreign?.Rate,
             },
             tx);
 
@@ -134,10 +141,10 @@ public static class ExpenseEndpoints
     /// 時間換成 UTC、預設值還沒套用前的樣子。
     /// </summary>
     internal sealed record Content(Guid OpId, Guid PayerId, long Amount, List<Guid> ParticipantIds,
-        DateTimeOffset? OccurredAt, string? OccurredTz, Guid? ReceiptId, string? Description, Guid? InboxItemId)
+        DateTimeOffset? OccurredAt, string? OccurredTz, Guid? ReceiptId, string? Description, Guid? InboxItemId, Foreign? Foreign)
     {
         public string ToPayload(Guid groupId) =>
-            BuildPayload(groupId, PayerId, Amount, ParticipantIds, OccurredAt, OccurredTz, ReceiptId, Description, InboxItemId);
+            BuildPayload(groupId, PayerId, Amount, ParticipantIds, OccurredAt, OccurredTz, ReceiptId, Description, InboxItemId, Foreign);
     }
 
     /// <summary>不需要查資料庫的格式驗證。有錯誤時 Content 的內容不能用。</summary>
@@ -152,8 +159,11 @@ public static class ExpenseEndpoints
             errors["opId"] = ["opId 必填（由客戶端產生的 UUID）"];
         if (request.PayerId is null || request.PayerId == Guid.Empty)
             errors["payerId"] = ["payerId 必填"];
-        if (request.Amount is null or <= 0)
-            errors["amount"] = ["amount 必須是正整數（群組幣別的最小單位）"];
+        var foreign = request.Foreign is null ? null : Foreign.Parse(request.Foreign, errors);
+        if (request.Foreign is not null && request.Amount is not null)
+            errors["amount"] = ["有 foreign 時不要帶 amount，由伺服器換算"];
+        if (request.Foreign is null && request.Amount is null or <= 0)
+            errors["amount"] = ["amount 必須是正整數（結算幣別的最小單位）"];
         if (participantIds.Count == 0)
             errors["participantIds"] = ["至少需要一位參與者"];
         else if (participantIds.Distinct().Count() != participantIds.Count)
@@ -165,9 +175,12 @@ public static class ExpenseEndpoints
         if (occurredTz is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(occurredTz, out _))
             errors["occurredTz"] = ["occurredTz 必須是有效的 IANA 時區，例如 Asia/Taipei"];
 
-        return (new Content(request.OpId.GetValueOrDefault(), request.PayerId.GetValueOrDefault(), request.Amount.GetValueOrDefault(), participantIds,
-            request.OccurredAt is { } at ? OpLog.TruncateToMicroseconds(at) : null, occurredTz, request.ReceiptId, description, request.InboxItemId), errors);
+        return (new Content(request.OpId.GetValueOrDefault(), request.PayerId.GetValueOrDefault(), foreign?.Converted ?? request.Amount.GetValueOrDefault(), participantIds,
+            request.OccurredAt is { } at ? OpLog.TruncateToMicroseconds(at) : null, occurredTz, request.ReceiptId, description, request.InboxItemId, foreign), errors);
     }
+
+    internal static string? ForeignProblem(Content input, string groupCurrency) =>
+        input.Foreign?.Currency == groupCurrency ? $"{groupCurrency} 就是這個群組的結算幣別，請直接填 amount" : null;
 
     /// <summary>付款人、參與者、收據都要屬於這個群組，而且人還沒離開。alreadyIn：修改時原本就在這筆費用裡的人，離開了也可以留著。</summary>
     internal static async Task<Dictionary<string, string[]>> ValidateMembers(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId,
@@ -194,19 +207,25 @@ public static class ExpenseEndpoints
     /// <summary>換上新的內容並重新平均分攤。沒帶時間、時區時保留 expense 原本的。</summary>
     internal static ExpenseResponse WithContent(ExpenseResponse expense, Content input, List<OpMember> members)
     {
-        var names = members.ToDictionary(m => m.Id, m => m.DisplayName);
-        var participants = input.ParticipantIds.ToHashSet();
-        var shares = EvenSplit.Split(input.Amount, members.Where(m => participants.Contains(m.Id)).Select(m => m.Id).ToList(), input.PayerId);
         return expense with
         {
             PayerId = input.PayerId,
             Amount = input.Amount,
             OccurredAt = input.OccurredAt ?? expense.OccurredAt,
             OccurredTz = input.OccurredTz ?? expense.OccurredTz,
-            Splits = shares.Select(s => new ExpenseSplitResponse(s.MemberId, names[s.MemberId], s.Share)).ToList(),
+            Splits = Split(input.Amount, input.ParticipantIds, input.PayerId, members),
             ReceiptId = input.ReceiptId,
             Description = input.Description,
+            Foreign = input.Foreign,
         };
+    }
+
+    internal static List<ExpenseSplitResponse> Split(long amount, IEnumerable<Guid> participantIds, Guid payerId, List<OpMember> members)
+    {
+        var names = members.ToDictionary(m => m.Id, m => m.DisplayName);
+        var participants = participantIds.ToHashSet();
+        return EvenSplit.Split(amount, members.Where(m => participants.Contains(m.Id)).Select(m => m.Id).ToList(), payerId)
+            .Select(s => new ExpenseSplitResponse(s.MemberId, names[s.MemberId], s.Share)).ToList();
     }
 
     /// <summary>寫入分攤，再從資料庫實際寫入的資料驗一次總和；不相等就丟例外，交易整個回滾。</summary>
@@ -269,18 +288,21 @@ public static class ExpenseEndpoints
 
         return rows.Select(r => new ExpenseResponse(
             r.Id, groupId, r.OpId, r.PayerId, r.Amount, currency.Trim(), r.Version,
-            r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description, r.DeletedAt)).ToList();
+            r.OccurredAt, r.OccurredTz, r.ReceivedAt, splits[r.Id].ToList(), r.ReceiptId, r.Description, r.DeletedAt,
+            r.ForeignCurrency is null ? null : new Foreign(r.ForeignCurrency, Foreign.Trim(r.ForeignAmount!.Value), Foreign.Trim(r.ForeignRate!.Value)))).ToList();
     }
 
     internal sealed record ExpenseRow(
         Guid Id, Guid OpId, Guid PayerId, long Amount, int Version,
-        DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description, DateTime? DeletedAt)
+        DateTime OccurredAt, string OccurredTz, DateTime ReceivedAt, Guid? ReceiptId, string? Description, DateTime? DeletedAt,
+        string? ForeignCurrency, decimal? ForeignAmount, decimal? ForeignRate)
     {
         public const string Select =
             """
             SELECT e.id, e.op_id AS OpId, e.payer_id AS PayerId, e.amount, e.version,
                    e.occurred_at AS OccurredAt, e.occurred_tz AS OccurredTz, e.received_at AS ReceivedAt,
-                   e.receipt_id AS ReceiptId, e.description, e.deleted_at AS DeletedAt
+                   e.receipt_id AS ReceiptId, e.description, e.deleted_at AS DeletedAt,
+                   e.original_currency AS ForeignCurrency, e.original_amount AS ForeignAmount, e.exchange_rate AS ForeignRate
             FROM expenses e
             """;
     }
