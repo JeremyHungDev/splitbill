@@ -279,7 +279,7 @@ Content-Type: application/json
 
 { "name": "測試手機" }
 
-### 手機送通知（純文字；回 added / duplicate / ignored）
+### 手機送通知（純文字；回 added / duplicate / ignored；測試通知或空的內容回 test）
 POST {{host}}/inbox
 Authorization: Bearer {{phone.response.body.$.token}}
 Content-Type: text/plain
@@ -298,6 +298,12 @@ Content-Type: application/json
 
 ### 自己的待確認。記帳時在新增費用帶 "inboxItemId"；不用分帳用 POST /me/inbox/{id}/skip
 GET {{host}}/me/inbox
+
+### 改手機的名稱（金鑰不變）
+PUT {{host}}/me/phone-keys/{{phone.response.body.$.id}}
+Content-Type: application/json
+
+{ "name": "我的手機" }
 
 ### 刪除手機，金鑰立即失效
 DELETE {{host}}/me/phone-keys/{{phone.response.body.$.id}}

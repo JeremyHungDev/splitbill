@@ -3,12 +3,21 @@
 // 格式照 MacroDroid 自己匯出的檔案；{…} 是它的變數，見 https://wiki.macrodroid.com/wiki/index.php/Trigger:_Notification
 
 const LINE_PACKAGE = 'jp.naver.line.android';
+
+/** 這支手機的瀏覽器：測試通知是它跳的，所以巨集也要看它的通知。在電腦上下載時不知道手機用哪個，當作 Chrome */
+export function phoneBrowser(userAgent = navigator.userAgent) {
+  if (/SamsungBrowser/.test(userAgent)) return { name: '三星網際網路', package: 'com.sec.android.app.sbrowser' };
+  if (/EdgA/.test(userAgent)) return { name: 'Edge', package: 'com.microsoft.emmx' };
+  if (/Android.*Firefox/.test(userAgent)) return { name: 'Firefox', package: 'org.mozilla.firefox' };
+  return { name: 'Chrome', package: 'com.android.chrome' };
+}
+
 const newId = () => -(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER) + 1);   // 匯入時 MacroDroid 會再換成自己的
 const common = (type) => ({ disableLogging: false, m_SIGUID: newId(), m_classType: type, m_comment: '', m_constraintList: [], m_isDisabled: false, m_isOrCondition: false });
 
-export function macroFile(url, token) {
+export function macroFile(url, token, browser = phoneBrowser()) {
   const trigger = {
-    enableRegex: false, ignoreCase: true, m_applicationNameList: ['LINE'], m_packageNameList: [LINE_PACKAGE],
+    enableRegex: false, ignoreCase: true, m_applicationNameList: ['LINE', browser.name], m_packageNameList: [LINE_PACKAGE, browser.package],
     m_exactMatch: false, m_excludeApps: false, m_excludes: false, m_ignoreOngoing: false, m_option: 0, m_soundOption: 0,
     m_supressMultiples: true,
     m_textContent: 'LINE錢包',   // 標題或內文有這幾個字才送，一般聊天不會送出去

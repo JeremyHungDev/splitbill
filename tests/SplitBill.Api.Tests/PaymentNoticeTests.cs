@@ -58,6 +58,18 @@ public class PaymentNoticeTests
     [InlineData("{\"text\":\"\\ud800\"}", null)]
     public void iPhone送來的JSON(string body, string? text) => Assert.Equal(text, InboxEndpoints.TextFromJson(body));
 
+    [Theory]
+    [InlineData("LINE錢包\nSplitBill 測試，不是真的付款\nSplitBill 測試，不是真的付款", true)]   // inbox.js 的 TEST_NOTICE
+    [InlineData("{not_title}\n{notification}\n{not_text_big}", true)]                          // 在 MacroDroid 手動執行
+    [InlineData("\n\n", true)]
+    [InlineData("LINE錢包\n優惠券來囉", false)]
+    [InlineData("LINE錢包\n付款完成\n商店：A", false)]
+    public void 測試通知(string text, bool isTest)
+    {
+        Assert.Equal(isTest, PaymentNotice.IsTest(text));
+        if (isTest) Assert.Null(PaymentNotice.Parse(text));
+    }
+
     [Fact]
     public void 重複的行和手機沒換掉的變數會拿掉() =>
         Assert.Equal("LINE錢包\n付款完成\n商店:A", PaymentNotice.Clean("LINE錢包\n付款完成\n付款完成\n商店：A\n{not_text_big}"));

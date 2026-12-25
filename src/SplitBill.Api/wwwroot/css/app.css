@@ -282,10 +282,16 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 #inbox-count { margin-left: auto; background: var(--orange); color: var(--on-accent); }
 #inbox-count[hidden] { display: none; }
 .inbox, .phone-keys { list-style: none; margin: 0; padding: 0; }
-.inbox li, .phone-keys li { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--line); }
+.inbox li, .phone-keys > li { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--line); }
 .inbox li { background: var(--flash); }
-.phone-keys li { padding: 10px 0; }
-.inbox li > div, .phone-keys li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.phone-keys > li { padding: 10px 0; flex-wrap: wrap; gap: 4px; }
+.phone-keys .key-test { flex: 1 0 100%; padding: 8px 12px; border-radius: 8px; background: var(--brand-soft); }
+.key-test p { margin: 0; }
+.key-test [role=status] { font-weight: 600; }
+.key-test p + p, .key-test details { margin-top: 6px; }
+.key-test ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.ok-text { color: var(--brand-dark); }
+.inbox li > div, .phone-keys > li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .inbox .name, .phone-keys .name { font-weight: 600; }
 .inbox .amount { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .inbox .field-error:empty { display: none; }
