@@ -345,6 +345,10 @@ dialog details summary { cursor: pointer; }
 .identity-page { max-width: 460px; margin: 0 auto; padding: 40px 20px; }
 .identity-page h1 { font-size: 1.4rem; margin-bottom: 12px; overflow-wrap: anywhere; }
 .identity-page .add-member { padding: 0; border: 0; }
+.used-before { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.used-before summary { cursor: pointer; font-weight: 600; }
+.used-before p { margin: 8px 0 0; }
+.qr { display: block; width: 200px; height: 200px; margin: 0 auto 12px; background: #fff; }   /* 固定白底黑點，相機才掃得到 */
 .name-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .name-choices .btn { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 

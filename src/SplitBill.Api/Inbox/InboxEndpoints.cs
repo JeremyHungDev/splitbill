@@ -67,6 +67,11 @@ public static class InboxEndpoints
         var notice = PaymentNotice.Parse(text);
 
         await using var tx = await conn.BeginTransactionAsync();
+        // 鎖住金鑰再確認一次是誰的：手機可能正好在換身分（LoginLinks.MovePhones）
+        key = await conn.QuerySingleOrDefaultAsync<KeyOwner>(
+            "SELECT id, person_id AS PersonId FROM phone_keys WHERE id = @Id FOR NO KEY UPDATE", new { key.Id }, tx);
+        if (key is null)
+            return Results.Problem(statusCode: 401, title: "手機金鑰不正確，或已經被刪除");
         // 同一個人的通知排隊處理，兩則同時到才擋得住重複
         await conn.ExecuteAsync("SELECT 1 FROM people WHERE id = @PersonId FOR NO KEY UPDATE", new { key.PersonId }, tx);
         var status = "ignored";
