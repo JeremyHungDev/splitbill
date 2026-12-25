@@ -13,8 +13,7 @@
 - 每種模式都要定好餘數規則，並驗證 `SUM(share) = amount`。
 
 ## 使用者介面（wwwroot，目前用假資料 `js/mock-api.js`）
-- [ ] 補 API：`GET /groups`（群組列表）、`GET /groups/{id}/expenses`（費用列表，新到舊）。
-- [ ] 費用加 `description`（說明）欄位：資料表、`CreateExpenseRequest`、`ExpenseResponse`、op payload。
+- [ ] `GET /groups` 目前列出所有群組（沒有使用者 / 權限）；有登入之後改成只列自己參與的群組，大量資料時改用 cursor 分頁。
 - [ ] 把 `mock-api.js` 換成呼叫真正 API 的版本（函式簽章已對齊，畫面不用改）。
 - [ ] 記錄還款（settle up 的轉帳）：後端還沒有對應的 op，目前按鈕是停用的。
 

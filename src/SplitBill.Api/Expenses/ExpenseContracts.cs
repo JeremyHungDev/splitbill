@@ -6,7 +6,9 @@ public record CreateExpenseRequest(
     long? Amount,
     List<Guid>? ParticipantIds,
     DateTimeOffset? OccurredAt,
-    string? OccurredTz);
+    string? OccurredTz,
+    Guid? ReceiptId = null,    // 選填：連結 POST /groups/{id}/receipts 上傳的收據
+    string? Description = null);   // 選填：店家 / 說明，最多 100 字
 
 public record ExpenseSplitResponse(Guid MemberId, string DisplayName, long Share);
 
@@ -21,4 +23,6 @@ public record ExpenseResponse(
     DateTimeOffset OccurredAt,
     string OccurredTz,
     DateTimeOffset ReceivedAt,
-    IReadOnlyList<ExpenseSplitResponse> Splits);
+    IReadOnlyList<ExpenseSplitResponse> Splits,
+    Guid? ReceiptId = null,
+    string? Description = null);
