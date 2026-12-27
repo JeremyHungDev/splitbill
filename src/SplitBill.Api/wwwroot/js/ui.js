@@ -84,6 +84,12 @@ export function openDialog(html, onSubmit, onInput) {
       submit.disabled = false;
     }
   });
+  // 瀏覽器按 Enter 會觸發第一個 submit 按鈕，也就是標題的關閉；改成送出
+  form.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.defaultPrevented || !ev.target.matches('input:not([type=file], [type=checkbox], [type=radio])')) return;
+    ev.preventDefault();
+    $('[type=submit]:not([value=cancel])', form)?.click();
+  });
   if (onInput) {
     form.addEventListener('input', () => onInput(form));
     form.addEventListener('change', () => onInput(form));
