@@ -129,6 +129,12 @@ Content-Type: application/json
   "occurredTz": "Asia/Taipei"
 }
 
+### 刪除群組：只有架站的人可以（會影響後面的請求，最後再送）
+# POST {{host}}/groups/{{createGroup.response.body.$.id}}/delete
+# Content-Type: application/json
+#
+# { "confirm": "刪除群組" }
+
 ### 日圓換台幣的匯率（群組沒訂就查那天的市場匯率；查不到回 503）
 GET {{host}}/groups/{{createGroup.response.body.$.id}}/rates/JPY?date=2026-12-20
 

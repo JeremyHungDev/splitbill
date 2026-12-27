@@ -68,7 +68,7 @@ public static class InviteEndpoints
     private static async Task<IResult> GetInvite(string token, HttpContext http, NpgsqlDataSource db)
     {
         await using var conn = await db.OpenConnectionAsync();
-        var group = await conn.QuerySingleOrDefaultAsync<GroupRow>("SELECT id, name FROM groups WHERE invite_token = @token", new { token });
+        var group = await conn.QuerySingleOrDefaultAsync<GroupRow>("SELECT id, name FROM groups WHERE invite_token = @token AND deleted_at IS NULL", new { token });
         if (group is null) return InvalidInvite();
         var status = await MyStatus(conn, null, group.Id, http.TryGetPerson()?.PersonId);
         var members = await conn.QueryAsync<InviteMemberResponse>(
@@ -86,7 +86,7 @@ public static class InviteEndpoints
         await using var tx = await conn.BeginTransactionAsync();
         // 鎖住群組：和重設連結、成員變動、其他人同時加入排隊
         var groupId = await conn.ExecuteScalarAsync<Guid?>(
-            "SELECT id FROM groups WHERE invite_token = @token FOR NO KEY UPDATE", new { token }, tx);
+            "SELECT id FROM groups WHERE invite_token = @token AND deleted_at IS NULL FOR NO KEY UPDATE", new { token }, tx);
         if (groupId is null) return InvalidInvite();
 
         var personId = http.TryGetPerson()?.PersonId;

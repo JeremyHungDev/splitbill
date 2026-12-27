@@ -51,6 +51,9 @@ export const createGroup = async (group) => (await postJson('/groups', group)).b
 
 export const addMember = async (groupId, displayName) => (await postJson(`/groups/${groupId}/members`, { displayName })).body;
 
+/** 只有架站的人可以（group.canDelete）；confirm 要是「刪除群組」 */
+export const deleteGroup = (groupId, confirm) => postJson(`/groups/${groupId}/delete`, { confirm });
+
 /** 離開群組；還沒結清時丟 ApiError(409) */
 export const leaveGroup = async (groupId, memberId) => (await request(`/groups/${groupId}/members/${memberId}/leave`, { method: 'POST' })).body;
 

@@ -7,7 +7,7 @@ namespace SplitBill.Api.Identity;
 /// <summary>
 /// 所有 API 的權限檢查，預設拒絕：
 ///   * 沒有身分 → 401（標了 AllowAnonymous 的除外）。
-///   * 網址有 {groupId} 時，要是那個群組目前的成員，否則 404（不透露群組存不存在）。
+///   * 網址有 {groupId} 時，要是那個群組目前的成員，否則 404（不透露群組存不存在）。刪掉的群組對所有人都是 404。
 /// 新的群組 API 只要路由參數叫 groupId 就自動受保護。只有建立者能做的事由各 API 自己檢查 IsOwner。
 /// </summary>
 public sealed class AccessMiddleware(RequestDelegate next)
@@ -47,10 +47,11 @@ public sealed class AccessMiddleware(RequestDelegate next)
         var row = await conn.QuerySingleOrDefaultAsync<SessionRow>(
             """
             SELECT s.person_id AS PersonId, m.id AS MemberId, COALESCE(g.owner_person_id = s.person_id, FALSE) AS IsOwner,
-                   s.last_seen_at < now() - interval '1 day' AS NeedsRefresh
+                   p.is_site_owner AS IsSiteOwner, s.last_seen_at < now() - interval '1 day' AS NeedsRefresh
             FROM sessions s
-            LEFT JOIN group_members m ON m.group_id = @groupId AND m.person_id = s.person_id AND m.left_at IS NULL
-            LEFT JOIN groups g ON g.id = m.group_id
+            JOIN people p ON p.id = s.person_id
+            LEFT JOIN groups g ON g.id = @groupId AND g.deleted_at IS NULL
+            LEFT JOIN group_members m ON m.group_id = g.id AND m.person_id = s.person_id AND m.left_at IS NULL
             WHERE s.token_hash = @hash
             """,
             new { hash, groupId });
@@ -61,8 +62,8 @@ public sealed class AccessMiddleware(RequestDelegate next)
             await conn.ExecuteAsync("UPDATE sessions SET last_seen_at = now() WHERE token_hash = @hash", new { hash });
             Sessions.SetCookie(http, token);
         }
-        return new CurrentPerson(row.PersonId, row.MemberId, row.IsOwner);
+        return new CurrentPerson(row.PersonId, row.MemberId, row.IsOwner, row.IsSiteOwner);
     }
 
-    private sealed record SessionRow(Guid PersonId, Guid? MemberId, bool IsOwner, bool NeedsRefresh);
+    private sealed record SessionRow(Guid PersonId, Guid? MemberId, bool IsOwner, bool IsSiteOwner, bool NeedsRefresh);
 }

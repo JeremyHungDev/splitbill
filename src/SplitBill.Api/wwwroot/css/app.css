@@ -155,6 +155,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn-primary { background: var(--brand); color: var(--on-accent); }
 .btn-orange { background: var(--orange); color: var(--on-accent); }
+.btn-danger { background: var(--red); color: var(--on-accent); }
 .btn-secondary { background: var(--brand-soft); color: var(--brand-dark); box-shadow: none; }
 .btn-ghost { background: var(--card); color: var(--ink); border-color: var(--line); box-shadow: none; }
 .btn-sm { padding: 4px 10px; font-size: .85rem; }
@@ -338,6 +339,8 @@ dialog details summary { cursor: pointer; }
 
 .member-actions { margin-left: auto; display: flex; gap: 4px; flex: none; }
 .tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+
+.delete-group { display: flex; justify-content: flex-end; margin: 0; padding: 16px 20px; }
 
 /* ---------- 邀請、登入 ---------- */
 

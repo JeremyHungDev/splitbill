@@ -6,8 +6,8 @@ using Npgsql;
 
 namespace SplitBill.Api.Identity;
 
-/// <summary>目前這個請求是誰。MemberId / IsOwner：網址裡那個群組的（不是群組的網址時是 null / false）。</summary>
-public sealed record CurrentPerson(Guid PersonId, Guid? MemberId, bool IsOwner);
+/// <summary>目前這個請求是誰。MemberId / IsOwner：網址裡那個群組的（不是群組的網址時是 null / false）。IsSiteOwner：架站的人。</summary>
+public sealed record CurrentPerson(Guid PersonId, Guid? MemberId, bool IsOwner, bool IsSiteOwner);
 
 /// <summary>裝置的登入狀態：cookie 存隨機字串，資料庫只存它的雜湊。</summary>
 public static class Sessions

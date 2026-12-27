@@ -5,7 +5,7 @@
 - 資料表：`groups`、`group_members`（`db/init/001_create_groups.sql`）
 - 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）、`repayments`（`009_create_repayments.sql`，修改和刪除用的欄位在 `011_edit_and_delete.sql`）、`phone_keys` / `inbox_items`（`012_inbox.sql`）、`people` / `sessions` / `login_links`（`010_identity.sql`）
 - 身分：不用帳號密碼，見下面「登入與邀請朋友」。除了邀請和登入連結，所有 API 都要有身分，而且只能存取自己參加的群組（不是成員一律回 404）
-- API：`POST /groups`（`members` 第一位是建立者本人）、`GET /groups`（自己的群組，列表 / 搜尋）、`GET /groups/{id}`
+- API：`POST /groups`（`members` 第一位是建立者本人）、`GET /groups`（自己的群組，列表 / 搜尋）、`GET /groups/{id}`、`POST /groups/{id}/delete`（`confirm` 要是「刪除群組」；只有架站的人可以，也就是用 `login-link` 指令登入的人。只做標記，救回來的方法在 `014_delete_group.sql`）
 - API：`GET /groups/{id}/invite`、`POST /groups/{id}/invite/reset`、`GET /invites/{token}`、`POST /invites/{token}/accept`、`POST /groups/{id}/members/{mid}/release`、`GET /me`、`POST /me/login-links`、`POST /login`
 - API：`POST /groups/{id}/members`（新增成員）、`POST …/members/{mid}/leave`（離開，淨額為 0 才可以，否則 409）、`POST …/members/{mid}/rejoin`（重新加入）
 - API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）、`GET /groups/{id}/expenses`（費用列表，新到舊；`limit` 預設 50，下一頁用 `before` 帶上一頁最後一筆的 id）

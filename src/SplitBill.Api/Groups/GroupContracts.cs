@@ -3,6 +3,9 @@ namespace SplitBill.Api.Groups;
 /// <param name="Members">第一位是建立群組的人自己</param>
 public record CreateGroupRequest(string? Name, string? Currency, List<string>? Members);
 
+/// <param name="Confirm">要和 <see cref="GroupEndpoints.DeleteConfirmation"/> 一樣，避免誤刪</param>
+public record DeleteGroupRequest(string? Confirm);
+
 public record AddMemberRequest(string? DisplayName);
 
 /// <param name="LeftAt">離開群組的時間；null = 還在群組裡。離開的人仍會列出來，因為舊費用還會用到</param>
@@ -24,13 +27,15 @@ internal sealed record MemberRow(Guid Id, string DisplayName, DateTime? LeftAt, 
 }
 
 /// <param name="MyMemberId">目前這個人在群組裡是哪一位成員</param>
+/// <param name="CanDelete">能不能刪除這個群組（只有架站的人可以）</param>
 public record GroupResponse(
     Guid Id,
     string Name,
     string Currency,
     DateTimeOffset CreatedAt,
     IReadOnlyList<GroupMemberResponse> Members,
-    Guid MyMemberId);
+    Guid MyMemberId,
+    bool CanDelete);
 
 /// <summary>GET /groups 的列表項目（不含成員；要成員請呼叫 GET /groups/{id}）。MemberCount 不含已離開的</summary>
 public record GroupSummaryResponse(

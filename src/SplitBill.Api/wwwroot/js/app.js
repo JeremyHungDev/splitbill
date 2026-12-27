@@ -592,6 +592,8 @@ async function renderMembers(group, isCurrent) {
       </ul>
       <p class="field-error list-note" id="rejoin-error" role="alert"></p>
       </details>` : ''}
+    ${group.canDelete ? `
+      <p class="delete-group"><button type="button" class="btn btn-danger btn-icon tip-end tip-up" id="delete-group" data-tip="刪除群組" aria-label="刪除群組">${icon('trash')}</button></p>` : ''}
   `;
   $('#aside').innerHTML = `
     <section class="panel">
@@ -604,6 +606,7 @@ async function renderMembers(group, isCurrent) {
 
   $('.left-members')?.addEventListener('toggle', (ev) => (showLeft = ev.target.open));
   bindLinkField($('.invite'));
+  $('#delete-group')?.addEventListener('click', () => confirmDeleteGroup(group, balances));
   $('#reset-invite')?.addEventListener('click', async (ev) => {
     ev.currentTarget.disabled = true;
     try {
@@ -669,6 +672,34 @@ function confirmRelease(group, member) {
       await api.releaseMember(group.id, member.id);
       route();
     });
+}
+
+const DELETE_CONFIRMATION = '刪除群組';   // 和後端的 GroupEndpoints.DeleteConfirmation 一樣
+
+function confirmDeleteGroup(group, { expenseCount, settlements }) {
+  openDialog(`
+    <form method="dialog" class="form">
+      <header class="dialog-head"><h2>刪除「${esc(group.name)}」</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉" formnovalidate>${icon('x')}</button></header>
+      <p>${activeMembers(group).length} 位成員都會看不到這個群組和裡面的 ${expenseCount} 筆費用，邀請連結也會失效。</p>
+      ${settlements.length ? `<p class="warn-text">還有 ${settlements.length} 筆沒結清。</p>` : ''}
+      <label>輸入「${DELETE_CONFIRMATION}」確認
+        <input name="confirm" autocomplete="off" required>
+        <span class="field-error" data-error="confirm"></span>
+      </label>
+      <p class="field-error" data-error="_form" role="alert"></p>
+      <footer class="dialog-foot">
+        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" formnovalidate data-tip="取消" aria-label="取消">${icon('x')}</button>
+        <button type="submit" class="btn btn-danger btn-icon tip-up tip-end" data-tip="確定刪除" aria-label="確定刪除">${icon('trash')}</button>
+      </footer>
+    </form>`,
+    async (form) => {
+      await api.deleteGroup(group.id, form.elements.confirm.value).catch((err) => {
+        if (err.status !== 404) throw err;   // 404：上次其實已經刪掉了，只是沒收到回應
+      });
+      location.hash = '#/';
+      showNotice(`已刪除「${group.name}」`);
+    },
+    (form) => ($('.btn-danger', form).disabled = form.elements.confirm.value.trim() !== DELETE_CONFIRMATION));
 }
 
 function confirmLeave(group, member, currency) {
