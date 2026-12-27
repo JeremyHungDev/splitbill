@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
-using SkiaSharp;
 using SplitBill.Api.Currencies;
 
 namespace SplitBill.Api.Receipts;
@@ -115,7 +114,7 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
     public async Task<ReceiptTextRead> ReadAsync(byte[] photo, CancellationToken cancellationToken)
     {
         if (UnavailableReason is { } reason) throw new ReceiptTextReaderException(reason, 503);
-        var jpeg = PrepareImage(photo, Options.MaxImageSide)
+        var jpeg = ReceiptImage.Shrink(photo, Options.MaxImageSide)
             ?? throw new ReceiptTextReaderException("照片無法解碼", 415);
 
         await OneAtATime.WaitAsync(cancellationToken);
@@ -221,31 +220,6 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
             sum += product / 10 + product % 10;
         }
         return sum % 5 == 0 || (ban[6] == '7' && (sum + 1) % 5 == 0);
-    }
-
-    /// <summary>套用 EXIF 方向（模型看到的要是正的）、縮小、轉 JPEG。</summary>
-    private static byte[]? PrepareImage(byte[] photo, int maxSide)
-    {
-        using var codec = SKCodec.Create(new SKMemoryStream(photo));
-        if (codec is null) return null;
-        using var bitmap = SKBitmap.Decode(codec);
-        if (bitmap is null) return null;
-
-        var origin = codec.EncodedOrigin;
-        var (w, h) = ReceiptQrDecoder.SwapsAxes(origin) ? (bitmap.Height, bitmap.Width) : (bitmap.Width, bitmap.Height);
-        var scale = Math.Min(1.0, (double)maxSide / Math.Max(w, h));
-        var (outW, outH) = ((int)Math.Round(w * scale), (int)Math.Round(h * scale));
-
-        using var surface = SKSurface.Create(new SKImageInfo(outW, outH));
-        var canvas = surface.Canvas;
-        canvas.Clear(SKColors.White);
-        canvas.Scale((float)scale);
-        canvas.Concat(ReceiptQrDecoder.OrientationMatrix(origin, bitmap.Width, bitmap.Height));
-        using var image = SKImage.FromBitmap(bitmap);
-        canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
-        using var snapshot = surface.Snapshot();
-        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 85);
-        return data.ToArray();
     }
 
     private static RawReceiptTextRead? TryDeserialize(string? json)

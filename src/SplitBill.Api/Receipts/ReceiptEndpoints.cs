@@ -25,6 +25,7 @@ public static class ReceiptEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(MaxPhotoBytes + 64 * 1024));
         receipts.MapGet("/{receiptId:guid}", GetReceipt).WithName("GetReceipt");
         receipts.MapGet("/{receiptId:guid}/photo", GetReceiptPhoto).WithName("GetReceiptPhoto");
+        receipts.MapGet("/{receiptId:guid}/thumbnail", GetReceiptThumbnail).WithName("GetReceiptThumbnail");
         receipts.MapPost("/{receiptId:guid}/read-text", ReadReceiptText).WithName("ReadReceiptText");
 
         app.MapPost("/einvoice/parse", ParseEInvoice).WithTags("Receipts").WithName("ParseEInvoice");
@@ -125,7 +126,14 @@ public static class ReceiptEndpoints
         return receipt is null ? Results.Problem(statusCode: 404, title: "找不到收據") : Results.Ok(ToResponse(receipt));
     }
 
-    private static async Task<IResult> GetReceiptPhoto(Guid groupId, Guid receiptId, NpgsqlDataSource db, HttpContext http)
+    private static Task<IResult> GetReceiptPhoto(Guid groupId, Guid receiptId, NpgsqlDataSource db, HttpContext http) =>
+        SendPhoto(groupId, receiptId, db, http, thumbnail: false);
+
+    /// <summary>列表用的小圖。每次從原圖現縮，不另外存：瀏覽器會快取，舊照片也直接能用。</summary>
+    private static Task<IResult> GetReceiptThumbnail(Guid groupId, Guid receiptId, NpgsqlDataSource db, HttpContext http) =>
+        SendPhoto(groupId, receiptId, db, http, thumbnail: true);
+
+    private static async Task<IResult> SendPhoto(Guid groupId, Guid receiptId, NpgsqlDataSource db, HttpContext http, bool thumbnail)
     {
         await using var conn = await db.OpenConnectionAsync();
         var row = await conn.QuerySingleOrDefaultAsync<PhotoRow>(
@@ -133,10 +141,17 @@ public static class ReceiptEndpoints
             new { receiptId, groupId });
         if (row is null) return Results.Problem(statusCode: 404, title: "找不到收據");
 
+        var (bytes, contentType, tag) = (row.Photo, row.ContentType, row.Sha256);
+        if (thumbnail)
+        {
+            if (ReceiptImage.Thumbnail(row.Photo) is not { } small) return Results.Problem(statusCode: 422, title: "照片無法解碼");
+            (bytes, contentType, tag) = (small, "image/jpeg", row.Sha256 + "-thumb");
+        }
+
         // 照片內容不會變（換照片就是新的一筆），可以長時間快取
         http.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
         http.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return Results.Bytes(row.Photo, row.ContentType, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{row.Sha256}\""));
+        return Results.Bytes(bytes, contentType, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{tag}\""));
     }
 
     /// <summary>

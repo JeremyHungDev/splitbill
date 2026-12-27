@@ -346,6 +346,9 @@ GET {{host}}/groups/{{createGroup.response.body.$.id}}/receipts/{{uploadReceipt.
 ### 收據照片
 GET {{host}}{{uploadReceipt.response.body.$.photoUrl}}
 
+### 縮圖（短邊 128 px 的 JPEG）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/receipts/{{uploadReceipt.response.body.$.id}}/thumbnail
+
 ### 記一筆費用並連到這張收據（receiptId 選填；要是同一群組的收據，否則 400）。照片裡有好幾張發票時一張記一筆，都帶同一個 receiptId
 POST {{host}}/groups/{{createGroup.response.body.$.id}}/expenses
 Content-Type: application/json

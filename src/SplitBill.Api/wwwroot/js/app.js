@@ -389,6 +389,8 @@ async function renderGroup(group, isCurrent) {
     }
     more.hidden = page.length < EXPENSES_PER_PAGE;
   };
+  // 縮圖載不到時換回收據圖示，照樣可以點
+  list.addEventListener('error', (ev) => { if (ev.target.matches('.exp-thumb img')) ev.target.outerHTML = ICON_RECEIPT; }, true);
   append(expenses);
 
   let listRequest = 0;
@@ -485,10 +487,12 @@ function expenseRow(e, p, group, { highlight, settled }) {
       <details>
         <summary>
           <span class="date"><span>${p.month}月</span><strong>${p.day}</strong></span>
-          <span class="exp-icon">${ICON_RECEIPT}</span>
+          ${e.receiptId
+            ? `<a class="exp-icon exp-thumb" href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo aria-label="看收據照片"><img src="/groups/${group.id}/receipts/${e.receiptId}/thumbnail" alt="" loading="lazy"></a>`
+            : `<span class="exp-icon">${ICON_RECEIPT}</span>`}
           <span class="exp-main">
             <span class="exp-desc">${e.description ? esc(e.description) : '<span class="muted">（沒有說明）</span>'}</span>
-            <span class="muted small">${esc(payer)} 付了 ${paidText(e)}</span>
+            <span class="muted small">${who(payer)} 付了 ${paidText(e)}</span>
           </span>
           <span class="exp-side">
             <span class="muted small">${n} 人分攤</span>
