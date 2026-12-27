@@ -141,7 +141,7 @@ public static class ReceiptEndpoints
 
     /// <summary>
     /// 用本機 Ollama 讀照片上印的文字（每張發票的店名、開立時間…），存起來並回傳更新後的收據。
-    /// 讀過就直接回存下來的結果；force=true 時重讀。模型第一次載入要 30 秒左右，之後一張約 5–10 秒。
+    /// 讀過就直接回存下來的結果；什麼都沒讀到（同一張照片再傳一次，可能已經改進了）或 force=true 時重讀。模型第一次載入要 30 秒左右，之後一張約 5–10 秒。
     /// </summary>
     private static async Task<IResult> ReadReceiptText(Guid groupId, Guid receiptId, bool? force, NpgsqlDataSource db,
         ReceiptTextReader reader, CancellationToken cancellationToken)
@@ -149,7 +149,7 @@ public static class ReceiptEndpoints
         await using var conn = await db.OpenConnectionAsync(cancellationToken);
         var receipt = await LoadStored(conn, groupId, receiptId: receiptId);
         if (receipt is null) return Results.Problem(statusCode: 404, title: "找不到收據");
-        if (receipt.TextRead is not null && force != true) return Results.Ok(ToResponse(receipt));
+        if (receipt.TextRead is { Invoices.Count: > 0 } && force != true) return Results.Ok(ToResponse(receipt));
 
         var photo = await conn.ExecuteScalarAsync<byte[]>("SELECT photo FROM receipts WHERE id = @receiptId", new { receiptId });
         ReceiptTextRead text;

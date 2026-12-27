@@ -5,11 +5,13 @@ import { icon } from './icons.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// 可以選的幣別：代碼 → [名稱, 符號]。清單外的幣別（用 API 建立的）照樣能顯示，用代碼代替
+// 可以選的幣別：代碼 → [名稱, 符號, 時區]。清單外的幣別（用 API 建立的）照樣能顯示，用代碼代替。
+// 使用的地方有好幾個時區的（美元、歐元、澳幣、加幣、印尼盾）不寫時區
 const CURRENCIES = {
-  TWD: ['台幣', 'NT$'], JPY: ['日圓', '¥'], KRW: ['韓元', '₩'], USD: ['美元', 'US$'], EUR: ['歐元', '€'], HKD: ['港幣', 'HK$'],
-  CNY: ['人民幣', 'CN¥'], THB: ['泰銖', '฿'], VND: ['越南盾', '₫'], SGD: ['新幣', 'S$'], MYR: ['馬幣', 'RM'],
-  PHP: ['披索', '₱'], IDR: ['印尼盾', 'Rp'], GBP: ['英鎊', '£'], AUD: ['澳幣', 'A$'], CAD: ['加幣', 'C$'], CHF: ['瑞士法郎', 'CHF '],
+  TWD: ['台幣', 'NT$', 'Asia/Taipei'], JPY: ['日圓', '¥', 'Asia/Tokyo'], KRW: ['韓元', '₩', 'Asia/Seoul'], USD: ['美元', 'US$'], EUR: ['歐元', '€'],
+  HKD: ['港幣', 'HK$', 'Asia/Hong_Kong'], CNY: ['人民幣', 'CN¥', 'Asia/Shanghai'], THB: ['泰銖', '฿', 'Asia/Bangkok'], VND: ['越南盾', '₫', 'Asia/Ho_Chi_Minh'],
+  SGD: ['新幣', 'S$', 'Asia/Singapore'], MYR: ['馬幣', 'RM', 'Asia/Kuala_Lumpur'], PHP: ['披索', '₱', 'Asia/Manila'], IDR: ['印尼盾', 'Rp'],
+  GBP: ['英鎊', '£', 'Europe/London'], AUD: ['澳幣', 'A$'], CAD: ['加幣', 'C$'], CHF: ['瑞士法郎', 'CHF ', 'Europe/Zurich'],
 };
 export const currencyName = (currency) => CURRENCIES[currency]?.[0] ?? currency;
 export const currencySymbol = (currency) => CURRENCIES[currency]?.[1] ?? currency + ' ';
@@ -27,6 +29,15 @@ export const rateText = (rate) => rate.toFixed(10).replace(/\.?0+$/, '');
 export const parseNumber = (text) => /\d/.test(text) ? Number(String(text).replace(/,/g, '')) : NaN;
 
 export const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei';
+/** 收據上印的是哪個時區的時間：看幣別；看不出來時當成這台裝置的時區 */
+export const currencyTz = (currency) => CURRENCIES[currency]?.[2] ?? browserTz;
+/** 給人看的時區名稱：Asia/Tokyo → 日本時間 */
+export function tzName(timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('zh-TW', { timeZone, timeZoneName: 'longGeneric' }).formatToParts(new Date());
+    return parts.find((p) => p.type === 'timeZoneName').value.replace('標準', '');
+  } catch { return timeZone; }   // 舊瀏覽器沒有 longGeneric
+}
 
 /** 某個時區的當地時間，datetime-local 用的格式：2026-11-01T10:38:51 */
 export function toLocalTime(iso, timeZone) {

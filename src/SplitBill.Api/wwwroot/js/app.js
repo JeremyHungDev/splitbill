@@ -1,6 +1,6 @@
 import * as api from './api.js';
 import { icon } from './icons.js';
-import { $, esc, money, paidText, currencyName, currencyOptions, rateText, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
+import { $, esc, money, paidText, currencyName, currencyOptions, rateText, tzName, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
 import { openRateDialog } from './rate-dialog.js';
@@ -384,7 +384,7 @@ function expenseRow(e, p, group, highlight) {
               <li>${avatar(s.displayName, 'sm')}<span>${esc(s.displayName)}</span><span class="amount">${money(s.share, e.currency)}</span></li>`).join('')}
           </ul>
           <p class="muted small">
-            ${p.year}/${p.month}/${p.day} ${p.time}（${esc(e.occurredTz)}）
+            ${p.year}/${p.month}/${p.day} ${p.time}（${esc(tzName(e.occurredTz))}）
             ${e.foreign ? `· 匯率 ${rateText(e.foreign.rate)}` : ''}
             ${e.receiptId ? `· <a href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo>收據照片</a>` : ''}
           </p>

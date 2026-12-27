@@ -6,11 +6,8 @@ import * as api from './api.js';
 import { icon, setIcon } from './icons.js';
 import { sendOnce } from './send-once.js';
 import { INBOX_CURRENCY } from './inbox.js';
-import { $, esc, money, paidText, currencyName, currencyOptions, rateText, parseNumber, avatar, activeMembers, browserTz, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
+import { $, esc, money, paidText, currencyName, currencyOptions, rateText, parseNumber, avatar, activeMembers, browserTz, currencyTz, tzName, toLocalTime, fromLocalTime, dialog, openDialog } from './ui.js';
 
-const RECEIPT_TZ = 'Asia/Taipei';      // 電子發票上印的是台灣時間；台灣沒有日光節約時間，固定 +08:00
-const RECEIPT_OFFSET = '+08:00';
-const RECEIPT_CURRENCY = 'TWD';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const RECEIPT_HINT = '自動帶入金額、店名、時間；一張照片可以拍好幾張發票';
 const READING = '正在讀店名和時間（電腦上的 AI，第一次可能要一兩分鐘）…';
@@ -84,9 +81,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     const data = new FormData(form);
     const description = String(data.get('description')).trim();
     const local = String(data.get('occurredAt'));   // 2026-11-01T10:38 或 2026-11-01T10:38:51，留空 = 送出的時間
-    const time = existing ? editedTime(local) : receipt
-      ? { occurredAt: (local.length === 16 ? `${local}:00` : local) + RECEIPT_OFFSET, occurredTz: RECEIPT_TZ }
-      : { occurredAt: local && new Date(local).toISOString(), occurredTz: browserTz };
+    const time = existing ? editedTime(local) : { occurredAt: local && toInstant(local, timeZone()), occurredTz: timeZone() };
     if (!local && !existing) delete time.occurredAt;
     return {
       payerId: String(data.get('payerId')),
@@ -101,10 +96,19 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     };
   }
 
+  // 消費時間是哪個時區的：修改時維持原本的；收據看幣別（日圓 → 日本時間）；其他是這台裝置的
+  function timeZone() {
+    if (existing) return existing.occurredTz;
+    const index = receipt ? currentIndex() : -1;
+    return index >= 0 ? currencyTz(receipt.invoices[index].summary.currency) : browserTz;
+  }
+
+  function toInstant(local, tz) { return fromLocalTime(local.length === 16 ? `${local}:00` : local, tz); }
+
   // 沒動過就照原樣送回去（畫面只到秒，重新換算會少掉零頭）；時區一律維持原本的
   function editedTime(local) {
     const occurredAt = local === unchangedTime ? existing.occurredAt
-      : local && fromLocalTime(local.length === 16 ? `${local}:00` : local, existing.occurredTz);
+      : local && toInstant(local, existing.occurredTz);
     return { occurredAt, occurredTz: existing.occurredTz };
   }
 
@@ -120,7 +124,10 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     if (filledRate !== null && field('rate').value !== filledRate) $('[data-rate-hint]', form).textContent = '自己填的匯率，只用在這一筆';
     updateSplitPreview(form, group, amount);
     const isRetry = once.isRetry(content(readForm()));
-    $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : `時區 ${existing?.occurredTz ?? (receipt ? RECEIPT_TZ : browserTz)}`;
+    $('[data-op-info]', form).textContent = isRetry ? '上次沒有收到確認，重送不會記成兩筆' : '';
+    const tz = $('[data-tz]', form);
+    tz.textContent = tzName(timeZone());
+    tz.classList.toggle('is-other', tz.textContent !== tzName(browserTz));   // 和這台裝置不同時比較顯眼
     const button = $('[data-submit]', form);
     const want = isRetry ? 'retry' : 'check';
     if (button.dataset.icon !== want) setIcon(button, want, isRetry ? '重送' : '儲存');
@@ -224,13 +231,17 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
 
   // ---------- 自動帶入 ----------
 
+  // 結算幣別只能記整數：12.50 美元在美元群組裡不自動帶入，免得記成別的金額
+  function fits(amount, currency) { return currency !== group.currency || amount == null || Number.isInteger(amount); }
+
   // 金額和它的幣別一起帶入：使用者已經自己填了金額，就都不動
   function autofillAmount(amount, currency, force) {
     const input = field('amount');
-    const keep = !force && (amount == null || (input.value !== '' && input.value !== autofilled.amount));
+    if (!fits(amount, currency)) amount = null;
+    const keep = !force && input.value !== '' && (amount == null || input.value !== autofilled.amount);
     if (keep) return;
     autofill('amount', amount?.toString(), force);
-    if (amount == null || field('currency').value === currency) return;
+    if (!currency || field('currency').value === currency) return;   // 沒讀到金額也先換好幣別，自己填時才不會填成別的幣別
     field('currency').value = currency;
     currencyChanged();
   }
@@ -247,7 +258,6 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
   function fillFromInvoice(force) {
     const index = currentIndex();
     const s = index >= 0 ? receipt.invoices[index].summary : null;
-    autofillAmount(s?.totalAmount, s && currencyOf(receipt.invoices[index]), force);
     autofill('description', s?.merchantName, force);
     const hint = $('[data-time-hint]', form);
     if (s?.issuedAt) {
@@ -260,6 +270,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
       autofill('occurredAt', null, force);
       hint.textContent = TIME_HINT;
     }
+    autofillAmount(s?.totalAmount, s && currencyOf(receipt.invoices[index]), force);   // 在時間後面：匯率要查那一天的
     refresh();
   }
 
@@ -309,8 +320,8 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     setUploading(true);
     try {
       const uploaded = await api.uploadReceipt(group.id, file);
-      if (uploaded.textRead) showReceipt(uploaded);
-      else readText(uploaded);   // 不等它：店名和時間讀好再補上
+      if (uploaded.textRead && uploaded.invoices.length) showReceipt(uploaded);
+      else readText(uploaded);   // 不等它：店名和時間讀好再補上。以前什麼都沒讀到的也再讀一次
     } catch (err) {
       const retryHint = err.status === 0 ? '（可以直接再選一次同一張照片，不會存成兩份）' : '';
       error.textContent = `上傳失敗：${err.message}${retryHint}`;
@@ -333,8 +344,11 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
 
   // 發票的識別：發票號碼；文字和 QR 都沒讀到號碼時用位置
   function keyOf(invoice, i) { return invoice.summary.invoiceNumber ?? `#${i}`; }
-  // 台灣的發票一定是台幣；國外的收據看不出來，當成目前選的幣別
-  function currencyOf({ eInvoice, summary }) { return eInvoice || summary.invoiceNumber ? RECEIPT_CURRENCY : field('currency').value; }
+  // 看不出幣別、或不在選單裡的，當成目前選的幣別
+  function currencyOf({ summary }) {
+    const select = field('currency');
+    return [...select.options].some((o) => o.value === summary.currency) ? summary.currency : select.value;
+  }
   function currentIndex() { return receipt.invoices.findIndex((inv, i) => keyOf(inv, i) === invoiceKey); }
 
   // 收到（或更新了）收據：同一張照片時保留目前選的發票和已記好的；換照片就從頭來
@@ -347,8 +361,10 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     receipt = next;
     receiptView = view;
     if (currentIndex() < 0) {
-      // 還沒選、或選的那張不見了（照片文字讀完後重新排過）：選第一張還沒記的
-      const first = receipt.invoices.findIndex((inv, i) => !doneKeys.has(keyOf(inv, i)));
+      // 還沒選、或選的那張不見了（照片文字讀完後重新排過）：選第一張還沒記的，有金額的優先（有些車票不印金額）
+      const open = (inv, i) => !doneKeys.has(keyOf(inv, i));
+      const priced = receipt.invoices.findIndex((inv, i) => open(inv, i) && inv.summary.totalAmount != null);
+      const first = priced >= 0 ? priced : receipt.invoices.findIndex(open);
       invoiceKey = first >= 0 ? keyOf(receipt.invoices[first], first) : null;
     }
     renderReceipt();
@@ -435,7 +451,10 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
         el('dd', {}, ...[value].flat().flatMap((part, i) => [...(i ? [' '] : []), el('span', { textContent: part })])),
       ])));
     }
-    if (s.source === 'text') line('QR Code 讀不到，以上是照片文字辨識的結果，請核對', 'warn');
+    if (s.totalAmount == null && !reading) line('沒讀到金額（可能沒印），請自己填', 'warn');
+    const amountFits = fits(s.totalAmount, currencyOf(invoices[index]));
+    if (!amountFits) line('這個群組的金額只能記整數，請自己填', 'warn');
+    if (s.source === 'text') line('以上是照片文字辨識的結果，請核對', 'warn');
 
     if (eInvoice) {
       if (eInvoice.items.length) {
@@ -448,7 +467,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     for (const w of s.warnings) line(w, 'warn');
     if (doneKeys.has(invoiceKey)) line('這張已經記過了；再儲存會多記一筆', 'warn');
 
-    const filled = [s.totalAmount != null && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn) && '時間'].filter(Boolean);
+    const filled = [s.totalAmount != null && amountFits && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn) && '時間'].filter(Boolean);
     if (filled.length) line(`已帶入${filled.join('、')}，可以再修改`, 'muted');
   }
 
@@ -512,7 +531,7 @@ function formHtml(group, existing) {
           <select name="payerId">${payers.map((m) => `<option value="${m.id}" ${m.id === payerId ? 'selected' : ''}>${name(m)}</option>`).join('')}</select>
           <span class="field-error" data-error="payerId"></span>
         </label>
-        <label>消費時間
+        <label><span>消費時間 <span class="tz" data-tz></span></span>
           <input type="datetime-local" name="occurredAt" step="1" ${existing ? `value="${toLocalTime(existing.occurredAt, existing.occurredTz)}" required` : ''}>
           <span class="muted small" data-time-hint>${existing ? '' : TIME_HINT}</span>
           <span class="field-error" data-error="occurredAt"></span>

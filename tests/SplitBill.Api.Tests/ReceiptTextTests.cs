@@ -38,7 +38,7 @@ public class ReceiptTextTests
     public void Normalizes_model_output()
     {
         var text = ReceiptTextReader.Normalize(
-            new RawReceiptText(" 測試洗車坊 ", "xy-87654321", "2026/11/01 10:38:51", "0903", 250, "1234 5675"));
+            new RawReceiptText(" 測試洗車坊 ", "xy-87654321", "2026/11/01 10:38:51", "0903", 250, "1234 5675", "twd"));
 
         Assert.Equal("測試洗車坊", text.StoreName);
         Assert.Equal("XY87654321", text.InvoiceNumber);
@@ -46,6 +46,7 @@ public class ReceiptTextTests
         Assert.Equal("0903", text.RandomCode);
         Assert.Equal(250, text.TotalAmount);
         Assert.Equal("12345675", text.SellerBan);
+        Assert.Equal("TWD", text.Currency);
         Assert.Empty(text.Warnings);
     }
 
@@ -53,7 +54,7 @@ public class ReceiptTextTests
     public void Drops_values_with_wrong_format_instead_of_guessing()
     {
         var text = ReceiptTextReader.Normalize(
-            new RawReceiptText("電子發票證明聯", "X87654321", "去年", "12", -5, "12345678"));
+            new RawReceiptText("電子發票證明聯", "X87654321", "去年", "12", -5, "12345678", "日圓"));
 
         Assert.Null(text.StoreName);
         Assert.Null(text.InvoiceNumber);
@@ -61,6 +62,7 @@ public class ReceiptTextTests
         Assert.Null(text.RandomCode);
         Assert.Null(text.TotalAmount);
         Assert.Null(text.SellerBan);
+        Assert.Null(text.Currency);
         Assert.Contains(text.Warnings, w => w.Contains("檢查碼"));
     }
 
@@ -69,7 +71,7 @@ public class ReceiptTextTests
 
     private static ReceiptText Text(string? store = "測試洗車坊", string? number = "XY87654321", DateTime? at = null,
         long? total = 250, string? seller = "12345675") =>
-        new(store, number, at ?? new DateTime(2026, 11, 1, 10, 38, 51), "0903", total, seller, []);
+        new(store, number, at ?? new DateTime(2026, 11, 1, 10, 38, 51), "0903", total, seller, null, []);
 
     [Fact]
     public void Summary_takes_amounts_from_qr_and_store_and_time_from_text()
@@ -118,6 +120,46 @@ public class ReceiptTextTests
         Assert.Null(s.MerchantName);   // 介面上顯示統編，讓使用者自己填店名
         Assert.Equal("12345675", s.SellerBan);
         Assert.Null(s.IssuedAt);
+    }
+
+    [Fact]
+    public void Foreign_ticket_keeps_its_currency_and_a_hidden_price_stays_empty()
+    {
+        // 日本新幹線：乘車券的金額印成 ¥***，特急券有印
+        var invoices = ReceiptInvoice.Match([], [
+            ReceiptTextReader.Normalize(new RawReceiptText("乗車券 東京山手線内→越後湯沢", null, "2025-04-04 06:14:00", null, null, null, "JPY")),
+            ReceiptTextReader.Normalize(new RawReceiptText("新幹線特急券 上野→越後湯沢", null, "2025-04-04 06:14:00", null, 3370, null, "JPY")),
+        ]);
+
+        Assert.Equal(new decimal?[] { null, 3370m }, invoices.Select(i => i.Summary.TotalAmount));
+        Assert.All(invoices, i => Assert.Equal("JPY", i.Summary.Currency));
+        Assert.Equal(new DateTime(2025, 4, 4, 6, 14, 0), invoices[1].Summary.IssuedAt);
+    }
+
+    [Theory]
+    [InlineData(12.5, "USD", null, "12.5")]
+    [InlineData(1234.56, "EUR", null, "1234.56")]
+    [InlineData(12.5, null, null, "12.5")]              // 看不出幣別：照票面，由使用者選
+    [InlineData(12.505, "USD", null, null)]             // 最多兩位小數
+    [InlineData(12.5, "TWD", null, null)]               // 台幣沒有小數：讀錯了，留空
+    [InlineData(12.5, null, "XY87654321", null)]        // 台灣發票
+    [InlineData(1.5, "JPY", null, null)]
+    [InlineData(3370, "JPY", null, "3370")]
+    [InlineData(1e30, "USD", null, null)]
+    public void Keeps_cents_only_for_currencies_that_have_them(double amount, string? currency, string? invoice, string? expected)
+    {
+        var text = ReceiptTextReader.Normalize(new RawReceiptText("Cafe", invoice, null, null, amount, null, currency));
+
+        Assert.Equal(expected, text.TotalAmount?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void Taiwan_invoice_is_always_twd()
+    {
+        Assert.Equal("TWD", ReceiptSummary.Build(Qr(), null).Currency);
+        Assert.Equal("TWD", ReceiptSummary.Build(Qr(), Text() with { Currency = "JPY" }).Currency);
+        Assert.Equal("TWD", ReceiptSummary.Build(null, Text()).Currency);                    // 有發票號碼
+        Assert.Null(ReceiptSummary.Build(null, Text(number: null)).Currency);                // 看不出來：由使用者選
     }
 
     // ---------- 一張照片多張發票：文字結果對到 QR 發票 ----------

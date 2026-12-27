@@ -432,6 +432,8 @@ dialog::backdrop { background: var(--backdrop); }
 .dialog-head .muted { color: rgb(255 255 255 / .8); font-weight: 400; }
 .dialog-head .icon-btn { color: var(--on-accent); }
 .dialog-head .icon-btn:hover { background: rgb(255 255 255 / .15); }
+.tz { font-weight: 400; color: var(--muted); }
+.tz.is-other { font-weight: 600; color: var(--orange-dark); }
 .dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 4px; }
 .dialog-foot > .muted { margin-right: auto; }
 

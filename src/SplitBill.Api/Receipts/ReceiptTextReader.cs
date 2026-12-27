@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using SkiaSharp;
+using SplitBill.Api.Currencies;
 
 namespace SplitBill.Api.Receipts;
 
@@ -19,15 +20,17 @@ public sealed class OllamaOptions
     public int MaxImageSide { get; set; } = 1600;
 }
 
-/// <summary>一張發票上印的文字（模型讀到的、檢查過格式的值）。讀不到或格式不對的欄位是 null。</summary>
-/// <param name="IssuedAt">開立時間（當地時間，沒有時區），例如 2026-11-01T10:38:51</param>
+/// <summary>一張發票（或收據、車票…）上印的文字（模型讀到的、檢查過格式的值）。讀不到或格式不對的欄位是 null。</summary>
+/// <param name="IssuedAt">開立時間（當地時間，沒有時區），例如 2026-11-01T10:38:51；車票是乘車時間</param>
+/// <param name="Currency">金額的幣別（ISO 4217），看不出來時為 null</param>
 public sealed record ReceiptText(
     string? StoreName,
     string? InvoiceNumber,
     DateTime? IssuedAt,
     string? RandomCode,
-    long? TotalAmount,
+    decimal? TotalAmount,
     string? SellerBan,
+    string? Currency,
     IReadOnlyList<string> Warnings)
 {
     /// <summary>至少讀到店名、發票號碼、總計或時間其中一個（模型偶爾會回一筆全空的）</summary>
@@ -44,6 +47,7 @@ public sealed class ReceiptTextReaderException(string message, int statusCode) :
 
 /// <summary>
 /// 用本機 Ollama 的視覺模型讀收據照片上印的文字：店名、發票號碼、開立時間、總計、賣方統編。
+/// 國外的收據、車票、門票也讀，另外看幣別（指示只提台灣發票時，模型會把車票整張略過）。
 /// 店名和時分秒不在 QR Code 裡，只能從印刷文字讀；QR Code 讀不到時（褪色）也靠這裡補齊。
 ///
 /// 只接受本機模型：名稱帶 cloud 的模型會把照片送到外部服務，直接拒絕。
@@ -54,15 +58,20 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
     private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     private const string Prompt =
-        "這張照片裡有一張或多張台灣電子發票證明聯（或收據）。每一張各回傳一筆 invoices，" +
+        "這張照片裡有一張或多張消費憑證：台灣電子發票證明聯、收據、車票、門票、訂單畫面等，" +
+        "可能是任何國家、任何語言。每一張各回傳一筆 invoices，" +
         "順序是照片上由上到下、同一列由左到右；同一張不要重複。\n" +
         "只讀照片上實際印出來的文字，不要猜，讀不到的欄位填 null。每一筆的欄位：\n" +
-        "storeName：最上方的店名或營業人名稱（通常在「電子發票證明聯」上面一行）。\n" +
-        "invoiceNumber：發票號碼，兩個英文字母加 8 位數字，不含減號。\n" +
-        "issuedAt：開立日期時間，格式 YYYY-MM-DD HH:mm:ss（民國年要換成西元年）。\n" +
-        "randomCode：隨機碼，4 位數字。\n" +
-        "totalAmount：總計金額（整數）。\n" +
-        "sellerBan：賣方統一編號，8 位數字。";
+        "storeName：店名或營業人名稱（電子發票通常在「電子發票證明聯」上面一行）。" +
+        "車票填票種和起訖站，例如「特急券 東京→京都」；門票填活動或場館名稱。\n" +
+        "invoiceNumber：台灣電子發票的發票號碼，兩個英文字母加 8 位數字，不含減號；其他憑證填 null。\n" +
+        "issuedAt：開立或消費的日期時間，格式 YYYY-MM-DD HH:mm:ss（民國年要換成西元年）。" +
+        "車票填乘車日期和出發時間，年份看票上印的發售日期。\n" +
+        "randomCode：台灣電子發票的隨機碼，4 位數字；其他憑證填 null。\n" +
+        "totalAmount：總計金額（數字）。千分位可能是逗號、點或空格，都要去掉：" +
+        "1,234.56、1.234,56、1 234,56 都是 1234.56；125.000 是 125000。金額被遮住（例如 ¥***）填 null。\n" +
+        "sellerBan：台灣的賣方統一編號，8 位數字；其他憑證填 null。\n" +
+        "currency：金額的幣別，三個英文字母，例如 TWD、JPY、USD、KRW；看符號、語言和地點判斷，看不出來填 null。";
 
     private static readonly object Schema = new
     {
@@ -83,8 +92,9 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
                         randomCode = new { type = new[] { "string", "null" } },
                         totalAmount = new { type = new[] { "number", "null" } },
                         sellerBan = new { type = new[] { "string", "null" } },
+                        currency = new { type = new[] { "string", "null" } },
                     },
-                    required = new[] { "storeName", "invoiceNumber", "issuedAt", "randomCode", "totalAmount", "sellerBan" },
+                    required = new[] { "storeName", "invoiceNumber", "issuedAt", "randomCode", "totalAmount", "sellerBan", "currency" },
                 },
             },
         },
@@ -180,7 +190,11 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
             ban = null;
         }
 
-        long? total = raw.TotalAmount is { } t && t >= 0 && t == Math.Floor(t) && t < 100_000_000 ? (long)t : null;
+        var currency = Foreign.ParseCurrency(raw.Currency);
+        // 沒有小數的幣別卻讀到小數，多半是把千分位看成小數點
+        var decimals = invoice is not null || currency is "TWD" or "JPY" or "KRW" or "VND" ? 0 : 2;
+        decimal? total = raw.TotalAmount is >= 0 and < 100_000_000 ? decimal.Round((decimal)raw.TotalAmount, 6) : null;   // 先去掉浮點數的零頭
+        total = total is { } t && decimal.Round(t, decimals) == t ? Foreign.Trim(t) : null;
 
         DateTime? issuedAt = null;
         if (raw.IssuedAt is { } s && DateTime.TryParseExact(s.Trim().Replace('/', '-'),
@@ -189,7 +203,7 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
             && parsed.Year is >= 2000 and <= 2100)
             issuedAt = parsed;
 
-        return new ReceiptText(store, invoice, issuedAt, random, total, ban, warnings);
+        return new ReceiptText(store, invoice, issuedAt, random, total, ban, currency, warnings);
     }
 
     /// <summary>
@@ -253,4 +267,4 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
 public sealed record RawReceiptTextRead(IReadOnlyList<RawReceiptText>? Invoices);
 
 public sealed record RawReceiptText(
-    string? StoreName, string? InvoiceNumber, string? IssuedAt, string? RandomCode, double? TotalAmount, string? SellerBan);
+    string? StoreName, string? InvoiceNumber, string? IssuedAt, string? RandomCode, double? TotalAmount, string? SellerBan, string? Currency);
