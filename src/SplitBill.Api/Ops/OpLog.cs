@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Dapper;
 using Npgsql;
 
@@ -36,6 +37,17 @@ public static class OpLog
             RETURNING seq
             """,
             new { opId, groupId, opType, schemaVersion, payload, payloadHash = Hash(payload), resultJson, personId, resultStatus }, tx) is not null;
+
+    /// <summary>
+    /// 只留紀錄的 op：成員變動、建立群組。這些操作本來就可以安全重送，沒有客戶端的 op_id，由這裡產生。
+    /// 要和資料的變動在同一個交易裡；沒有真的改變（例如已經離開又按一次）就不要記。
+    /// </summary>
+    public static Task Record(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId, string opType, Guid personId, object result, object? payload = null)
+    {
+        var resultJson = JsonSerializer.Serialize(result, JsonSerializerOptions.Web);
+        return TryInsert(conn, tx, Guid.CreateVersion7(), groupId, opType, schemaVersion: 1,
+            payload is null ? resultJson : JsonSerializer.Serialize(payload, JsonSerializerOptions.Web), resultJson, personId, 200);
+    }
 
     public static IResult ReplayOrConflict(Entry existing, string payloadHash, HttpContext http)
     {

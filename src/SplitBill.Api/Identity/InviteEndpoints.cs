@@ -1,6 +1,7 @@
 using Dapper;
 using Npgsql;
 using SplitBill.Api.Groups;
+using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Identity;
 
@@ -59,9 +60,18 @@ public static class InviteEndpoints
         if (!me.IsOwner) return OwnerOnly("只有建立群組的人能解除身分");
         if (me.MemberId == memberId) return Results.Problem(statusCode: 409, title: "不能解除自己的身分");
         await using var conn = await db.OpenConnectionAsync();
-        var updated = await conn.ExecuteAsync(
-            "UPDATE group_members SET person_id = NULL WHERE id = @memberId AND group_id = @groupId", new { memberId, groupId });
-        return updated == 0 ? Results.Problem(statusCode: 404, title: "找不到這位成員") : Results.NoContent();
+        await using var tx = await conn.BeginTransactionAsync();
+        var member = await conn.QuerySingleOrDefaultAsync<ReleasedRow>(
+            "SELECT display_name AS DisplayName, person_id AS PersonId FROM group_members WHERE id = @memberId AND group_id = @groupId FOR NO KEY UPDATE",
+            new { memberId, groupId }, tx);
+        if (member is null) return Results.Problem(statusCode: 404, title: "找不到這位成員");
+        if (member.PersonId is null) return Results.NoContent();
+        await conn.ExecuteAsync("UPDATE group_members SET person_id = NULL WHERE id = @memberId", new { memberId }, tx);
+        // payload 留著原本是誰：操作紀錄才查得到他解除之前做的事是用哪個名字
+        await OpLog.Record(conn, tx, groupId, "member.release", me.PersonId, new { id = memberId, displayName = member.DisplayName },
+            new { memberId, personId = member.PersonId });
+        await tx.CommitAsync();
+        return Results.NoContent();
     }
 
     /// <summary>打開邀請連結看到的內容。拿到連結的人都能看，所以只給群組名稱和還沒人選的名字。</summary>
@@ -104,21 +114,26 @@ public static class InviteEndpoints
             newSession = await Sessions.Start(conn, tx, http, personId.Value);
         }
 
+        string? joined;
+        var joinedId = request.MemberId;
         if (request.MemberId is { } memberId)
         {
-            var claimed = await conn.ExecuteAsync(
+            joined = await conn.ExecuteScalarAsync<string?>(
                 """
                 UPDATE group_members SET person_id = @personId
                 WHERE id = @memberId AND group_id = @groupId AND left_at IS NULL AND person_id IS NULL
+                RETURNING display_name
                 """,
                 new { personId, memberId, groupId }, tx);
-            if (claimed == 0) return Results.Problem(statusCode: 409, title: "這個名字已經有人選了，請選別的或輸入新名字");
+            if (joined is null) return Results.Problem(statusCode: 409, title: "這個名字已經有人選了，請選別的或輸入新名字");
         }
         else
         {
-            var (_, error) = await MemberEndpoints.InsertMember(conn, tx, groupId.Value, request.DisplayName, personId);
+            (joinedId, var error) = await MemberEndpoints.InsertMember(conn, tx, groupId.Value, request.DisplayName, personId);
             if (error is not null) return error;
+            joined = request.DisplayName!.Trim();
         }
+        await OpLog.Record(conn, tx, groupId.Value, "member.join", personId.Value, new { id = joinedId, displayName = joined });
         await tx.CommitAsync();
         if (newSession is not null) Sessions.SetCookie(http, newSession);
         return Results.Ok(new AcceptInviteResponse(groupId.Value));
@@ -136,4 +151,5 @@ public static class InviteEndpoints
     public static IResult OwnerOnly(string message) => Results.Problem(statusCode: 403, title: message);
 
     private sealed record GroupRow(Guid Id, string Name);
+    private sealed record ReleasedRow(string DisplayName, Guid? PersonId);
 }

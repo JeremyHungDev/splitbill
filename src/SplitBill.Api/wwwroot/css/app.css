@@ -139,7 +139,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 }
 
 .tabs { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; }
+.tabs a { white-space: nowrap; padding: 10px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; }
 .tabs a:hover { text-decoration: none; color: var(--ink); }
 .tabs a[aria-selected="true"] { color: var(--brand-dark); border-bottom-color: var(--brand); }
 
@@ -243,7 +243,8 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .record-filter select { width: auto; padding: 5px 8px; font-size: .88rem; }
 
 /* 已結清的紀錄：變灰但還看得清楚；展開的明細和按鈕不變 */
-.expenses > .is-settled summary > *, .repayments > .is-settled > span:not(.row-actions, .field-error) { filter: grayscale(1); opacity: .6; }
+.expenses > .is-settled summary > *, .repayments > .is-settled > span:not(.row-actions, .field-error),
+.activity > .is-settled > span, .activity > .is-settled > div > div { filter: grayscale(1); opacity: .6; }
 
 .expenses { list-style: none; margin: 0; padding: 0; }
 .expenses > li { border-bottom: 1px solid var(--line); }
@@ -316,6 +317,14 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .steps a.btn { margin-left: 6px; vertical-align: middle; }
 .steps section { margin-top: 6px; }
 dialog details summary { cursor: pointer; }
+
+/* 操作紀錄 */
+.activity { list-style: none; margin: 0; padding: 0; }
+.activity li { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.activity li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.activity li > div > div + div { padding-left: .6rem; }   /* 第一行是誰做了什麼，下面是哪一筆，往後縮 */
+.activity .field-error:empty { display: none; }
+.activity .icon-btn { margin: -6px -8px -6px 0; }
 
 /* 每一筆的修改、刪除 */
 .row-actions { display: flex; align-items: center; gap: 4px; }

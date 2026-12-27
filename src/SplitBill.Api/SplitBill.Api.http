@@ -322,6 +322,9 @@ Content-Type: application/json
 ### 刪除手機，金鑰立即失效
 DELETE {{host}}/me/phone-keys/{{phone.response.body.$.id}}
 
+### 操作紀錄（新到舊；canRestore 是 true 的刪除可以復原，version 用 item.version。下一頁加 &before=最後一筆的 opId）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/activity?limit=50
+
 ### ===== 收據 / 電子發票 =====
 
 ### 上傳收據照片（multipart，欄位名稱 photo）：201；同一張再傳一次回 200 和同一筆

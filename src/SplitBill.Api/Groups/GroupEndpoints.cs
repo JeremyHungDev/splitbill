@@ -1,6 +1,7 @@
 using Dapper;
 using Npgsql;
 using SplitBill.Api.Identity;
+using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Groups;
 
@@ -88,6 +89,7 @@ public static class GroupEndpoints
             VALUES (@Id, @GroupId, @DisplayName, @SortOrder, @PersonId)
             """,
             members.Select((m, i) => new { Id = Guid.CreateVersion7(), GroupId = groupId, DisplayName = m, SortOrder = i, PersonId = i == 0 ? me.PersonId : (Guid?)null }), tx);
+        await OpLog.Record(conn, tx, groupId, "group.create", me.PersonId, new { id = groupId, name });
 
         await tx.CommitAsync();
 

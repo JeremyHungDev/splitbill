@@ -3,7 +3,7 @@
 ## M1 範圍
 - Docker Compose：ASP.NET Core (.NET 11) + PostgreSQL 17
 - 資料表：`groups`、`group_members`（`db/init/001_create_groups.sql`）
-- 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）、`repayments`（`009_create_repayments.sql`，修改和刪除用的欄位在 `011_edit_and_delete.sql`）、`phone_keys` / `inbox_items`（`012_inbox.sql`）、`people` / `sessions` / `login_links`（`010_identity.sql`）
+- 資料表：`ops`、`expenses`、`expense_splits`（`db/init/002_create_expenses.sql`）、`repayments`（`009_create_repayments.sql`，修改和刪除用的欄位在 `011_edit_and_delete.sql`，操作紀錄用的索引在 `015_ops_item_index.sql`）、`phone_keys` / `inbox_items`（`012_inbox.sql`）、`people` / `sessions` / `login_links`（`010_identity.sql`）
 - 身分：不用帳號密碼，見下面「登入與邀請朋友」。除了邀請和登入連結，所有 API 都要有身分，而且只能存取自己參加的群組（不是成員一律回 404）
 - API：`POST /groups`（`members` 第一位是建立者本人）、`GET /groups`（自己的群組，列表 / 搜尋）、`GET /groups/{id}`、`POST /groups/{id}/delete`（`confirm` 要是「刪除群組」；只有架站的人可以，也就是用 `login-link` 指令登入的人。只做標記，救回來的方法在 `014_delete_group.sql`）
 - API：`GET /groups/{id}/invite`、`POST /groups/{id}/invite/reset`、`GET /invites/{token}`、`POST /invites/{token}/accept`、`POST /groups/{id}/members/{mid}/release`、`GET /me`、`POST /me/login-links`、`POST /login`
@@ -13,6 +13,7 @@
 - API：`GET /groups/{id}/rates/{幣別}?date=`（換成結算幣別的匯率：群組有訂就用群組的，否則是那天的市場匯率，查不到回 503）、`PUT /groups/{id}/rates/{幣別}`（訂群組的匯率，這個幣別的費用全部重算；`rate: null` 改回市場匯率，已經記的不變）
 - API：`POST /groups/{id}/repayments`（記錄還款，和費用一樣用 `opId` 做冪等；只影響淨額，不算進總支出）、`GET /groups/{id}/repayments`（新到舊）
 - API：`PUT /groups/{id}/expenses/{eid}`（整筆換掉，沒帶的選填欄位會清空）、`POST …/expenses/{eid}/delete`、`POST …/expenses/{eid}/restore`；`repayments` 也有同樣三個。要帶 `opId` 和目前看到的 `version`：別人先改過了回 409，不會互相覆蓋。刪除只是標記，資料和操作紀錄（`ops`）都還在。會動到已離開成員的淨額時也回 409
+- API：`GET /groups/{id}/activity`（操作紀錄：誰在什麼時候新增、修改、刪除、復原了費用和還款，改了匯率，以及成員變動，新到舊；直接讀 `ops`。下一頁用 `before` 帶最後一筆的 `opId`）
 - API：`POST /inbox`（手機把付款通知送進來，變成「待確認」：`Authorization: Bearer 手機金鑰`，內容是通知的純文字，或 JSON `{ title, text }`，`?at=` 帶通知時間的毫秒數；同一則送兩次只會有一筆，不是「付款完成」的通知不會存；測試通知和空的內容只回 `test`）、`GET /me/inbox`、`POST /me/inbox/{iid}/skip`、`POST /me/inbox/{iid}/reopen`、`GET` / `POST /me/phone-keys`、`PUT`（改名稱）/ `DELETE /me/phone-keys/{kid}`。記成費用時在 `POST /groups/{id}/expenses` 帶 `inboxItemId`。Android 用 [MacroDroid](https://www.macrodroid.com/) 送：總覽的「手機自動輸入」新增手機後，可以下載填好網址和金鑰的巨集檔（`wwwroot/js/macrodroid.js`）；iPhone 用內建的「捷徑」（iOS 27 以上的通知自動化），照畫面上的步驟設定
 - API：`POST /groups/{id}/receipts`（上傳收據照片，自動讀電子發票 QR Code；一張照片可以拍好幾張發票，回應的 `invoices` 每張一筆）、`GET …/receipts/{rid}`、`GET …/receipts/{rid}/photo`、`POST …/receipts/{rid}/read-text`（用本機 Ollama 讀照片上的店名、開立時間；國外的收據、車票也讀金額和幣別，時間照幣別的時區記）、`POST /einvoice/parse`（直接貼 QR 文字）
 - 收據文字辨識需要電腦上開著 [Ollama](https://ollama.com) 並下載本機視覺模型：`ollama pull qwen3-vl:8b-instruct-q8_0`（約 10 GB，建議有 GPU）。容器透過 `host.docker.internal:11434` 連過去，設定在 docker-compose.yml 的 `Ollama__BaseUrl` / `Ollama__Model`；名稱帶 `cloud` 的模型會把照片送出這台電腦，程式會拒絕。沒開 Ollama 時一樣能記帳，只是店名和時間要自己填。

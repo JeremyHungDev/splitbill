@@ -1,6 +1,7 @@
 using Dapper;
 using Npgsql;
 using SplitBill.Api.Identity;
+using SplitBill.Api.Ops;
 
 namespace SplitBill.Api.Groups;
 
@@ -20,7 +21,7 @@ public static class MemberEndpoints
     }
 
     /// <summary>新成員排在最後；只會分攤之後的費用（舊費用的分攤在記帳當下就固定了）。</summary>
-    private static async Task<IResult> AddMember(Guid groupId, AddMemberRequest request, NpgsqlDataSource db)
+    private static async Task<IResult> AddMember(Guid groupId, AddMemberRequest request, HttpContext http, NpgsqlDataSource db)
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -28,6 +29,7 @@ public static class MemberEndpoints
         var (id, error) = await InsertMember(conn, tx, groupId, request.DisplayName, personId: null);
         if (error is not null) return error;
         var created = await LoadMember(conn, tx, groupId, id);
+        await Record(conn, tx, groupId, "member.add", http, created!);
         await tx.CommitAsync();
         return Results.Created($"/groups/{groupId}", created!.ToResponse());
     }
@@ -119,20 +121,26 @@ public static class MemberEndpoints
             await conn.ExecuteAsync("UPDATE groups SET invite_token = NULL WHERE id = @groupId", new { groupId }, tx);
         }
 
+        await Record(conn, tx, groupId, memberId == me.MemberId ? "member.leave" : "member.remove", http, member);
         return await SetLeftAt(conn, tx, groupId, memberId, "now()");
     }
 
     /// <summary>離開過的人回來：沿用原本的成員（舊帳都還在）。沒離開過的呼叫了結果相同。</summary>
-    private static async Task<IResult> Rejoin(Guid groupId, Guid memberId, NpgsqlDataSource db)
+    private static async Task<IResult> Rejoin(Guid groupId, Guid memberId, HttpContext http, NpgsqlDataSource db)
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
         if (!await LockGroup(conn, tx, groupId)) return GroupNotFound();
 
-        var exists = await conn.ExecuteScalarAsync<bool>(
-            "SELECT EXISTS (SELECT 1 FROM group_members WHERE group_id = @groupId AND id = @memberId)", new { groupId, memberId }, tx);
-        return exists ? await SetLeftAt(conn, tx, groupId, memberId, "NULL") : MemberNotFound();
+        var member = await LoadMember(conn, tx, groupId, memberId);
+        if (member is null) return MemberNotFound();
+        if (member.LeftAt is null) return Results.Ok(member.ToResponse());
+        await Record(conn, tx, groupId, "member.rejoin", http, member);
+        return await SetLeftAt(conn, tx, groupId, memberId, "NULL");
     }
+
+    private static Task Record(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId, string opType, HttpContext http, MemberRow member) =>
+        OpLog.Record(conn, tx, groupId, opType, http.GetPerson().PersonId, new { id = member.Id, displayName = member.DisplayName });
 
     // 同一個群組的成員變動排隊執行（避免兩個人同時離開、最後一個都不剩）。
     // NO KEY UPDATE 不會擋到新增費用（外鍵檢查只需要 KEY SHARE）

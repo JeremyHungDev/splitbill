@@ -98,6 +98,10 @@ export const listRepayments = (groupId, { limit = 50 } = {}) => get(`/groups/${g
 
 export const createRepayment = async (groupId, repayment) => (await postJson(`/groups/${groupId}/repayments`, repayment)).body;
 
+/** 操作紀錄，新到舊。下一頁：before 帶目前最後一筆的 opId */
+export const listActivity = (groupId, { before, limit = 50 } = {}) =>
+  get(`/groups/${groupId}/activity?${new URLSearchParams({ limit, ...(before ? { before } : {}) })}`);
+
 export const getBalances = (groupId) => get(`/groups/${groupId}/balances`);
 
 /** 這個幣別換成結算幣別的匯率，{ rate, source: 'group' | 'market', date }。date：消費日期，空白 = 最新的。查不到丟 ApiError(503) */

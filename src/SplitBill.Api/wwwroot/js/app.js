@@ -1,6 +1,6 @@
 import * as api from './api.js';
 import { icon } from './icons.js';
-import { $, esc, money, paidText, currencyName, currencyOptions, rateText, tzName, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
+import { $, esc, money, paidText, currencyName, currencyOptions, rateText, tzName, toLocalTime, avatar, activeMembers, dialog, openDialog, ICON_RECEIPT } from './ui.js';
 import { openExpenseDialog } from './expense-dialog.js';
 import { openRepayDialog } from './repay-dialog.js';
 import { openRateDialog } from './rate-dialog.js';
@@ -13,6 +13,7 @@ const SIDEBAR_GROUPS = 20;
 const DASHBOARD_GROUPS = 12;
 const EXPENSES_PER_PAGE = 50;
 const REPAYMENTS_SHOWN = 200;
+const ACTIVITY_PER_PAGE = 50;
 
 function dateParts(iso, timeZone) {
   const parts = new Intl.DateTimeFormat('zh-TW', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -70,6 +71,7 @@ function balanceLabel(net, currency) {
 // #/groups/{id}         群組：費用列表
 // #/groups/{id}/settle  群組：結算
 // #/groups/{id}/members 群組：成員
+// #/groups/{id}/activity 群組：操作紀錄
 // #/join/{token}        邀請連結
 // #/login/{token}       登入連結（換裝置）
 
@@ -82,7 +84,7 @@ async function route() {
   const current = ++visit;
   const isCurrent = () => current === visit;
   const link = location.hash.match(/^#\/(join|login)\/([\w-]+)$/);
-  const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle|\/members)?$/);
+  const m = (location.hash || '#/').match(/^#\/groups\/([\w-]+)(\/settle|\/members|\/activity)?$/);
   try {
     if (link) return await (link[1] === 'join' ? renderJoin : renderLogin)(link[2], isCurrent, route);
     const [groups, group, items] = await Promise.all([api.listGroups({ limit: SIDEBAR_GROUPS }), m && api.getGroup(m[1]), api.listInbox()]);
@@ -93,6 +95,7 @@ async function route() {
     if (!group) renderDashboard();
     else if (m[2] === '/settle') await renderSettle(group, isCurrent);
     else if (m[2] === '/members') await renderMembers(group, isCurrent);
+    else if (m[2] === '/activity') await renderActivity(group, isCurrent);
     else await renderGroup(group, isCurrent);
   } catch (err) {
     if (!(err instanceof api.ApiError)) throw err;
@@ -393,15 +396,23 @@ async function renderGroup(group, isCurrent) {
     else remove(group, 'Expense', expense, expenseLabel(expense), button);
   });
 
-  $('button', more).addEventListener('click', async (ev) => {
-    const button = ev.currentTarget;
-    const error = $('.field-error', more);
+  bindLoadMore(more, async () => {
+    const current = listRequest;
+    const page = await api.listExpenses(group.id, { before: lastId, on, limit: EXPENSES_PER_PAGE });
+    if (current === listRequest) append(page);   // 等的時候換了篩選，這一頁就不要了
+  });
+
+  if (recorded) $(`[data-expense="${recorded.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function bindLoadMore(more, load) {
+  const button = $('button', more);
+  const error = $('.field-error', more);
+  button.addEventListener('click', async () => {
     button.disabled = true;
     error.textContent = '';
-    const current = listRequest;
     try {
-      const page = await api.listExpenses(group.id, { before: lastId, on, limit: EXPENSES_PER_PAGE });
-      if (current === listRequest) append(page);   // 等的時候換了篩選，這一頁就不要了
+      await load();
     } catch (err) {
       if (!(err instanceof api.ApiError)) throw err;
       error.textContent = `載入失敗：${err.message}`;
@@ -409,8 +420,6 @@ async function renderGroup(group, isCurrent) {
       button.disabled = false;
     }
   });
-
-  if (recorded) $(`[data-expense="${recorded.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 function groupHead(group, tab) {
@@ -431,6 +440,7 @@ function groupHead(group, tab) {
       <a role="tab" href="#/groups/${group.id}" aria-selected="${tab === 'expenses'}">費用</a>
       <a role="tab" href="#/groups/${group.id}/settle" aria-selected="${tab === 'settle'}">結算</a>
       <a role="tab" href="#/groups/${group.id}/members" aria-selected="${tab === 'members'}">成員</a>
+      <a role="tab" href="#/groups/${group.id}/activity" aria-selected="${tab === 'activity'}">操作紀錄</a>
     </div>
   `;
 }
@@ -887,6 +897,129 @@ function openNewExpense() {
   });
 }
 
+// ---------- 群組：操作紀錄 ----------
+
+async function renderActivity(group, isCurrent) {
+  const [first, balances] = await Promise.all([api.listActivity(group.id, { limit: ACTIVITY_PER_PAGE }), api.getBalances(group.id)]);
+  if (!isCurrent()) return;
+  document.title = `操作紀錄 · ${group.name} · SplitBill`;
+  $('#main').innerHTML = `
+    ${groupHead(group, 'activity')}
+    ${first.length ? '<div id="activity-list"></div>' : '<div class="empty"><h2>還沒有任何操作紀錄</h2></div>'}
+    <div class="load-more" hidden><button class="btn btn-secondary btn-icon" data-tip="載入更早的紀錄" aria-label="載入更早的紀錄">${icon('chevron-down')}</button><p class="field-error"></p></div>
+  `;
+  $('#aside').innerHTML = `
+    <section class="panel">
+      <h3>操作紀錄</h3>
+      <p class="muted small">誰在什麼時候改了什麼，群組裡的人都看得到，不能修改。</p>
+      <p class="muted small">刪掉的費用和還款，按那一列的 <span class="ico-inline" role="img" aria-label="復原">${icon('undo')}</span> 就能救回來。</p>
+      <p class="muted small">變灰的是已經結清的。</p>
+    </section>
+  `;
+
+  const list = $('#activity-list');
+  const more = $('.load-more');
+  const shown = new Map();   // opId → 紀錄
+  let lastDay;
+  const append = (page) => {
+    for (const a of page) {
+      const p = dateParts(a.at);
+      const day = `${p.year} 年 ${p.month} 月 ${p.day} 日`;
+      if (day !== lastDay) {
+        list.insertAdjacentHTML('beforeend', `<h3 class="month">${day}</h3><ul class="activity"></ul>`);
+        lastDay = day;
+      }
+      list.lastElementChild.insertAdjacentHTML('beforeend', activityRow(a, p.time, group, balances));
+      shown.set(a.opId, a);
+    }
+    more.hidden = page.length < ACTIVITY_PER_PAGE;
+  };
+  append(first);
+  bindLoadMore(more, async () => append(await api.listActivity(group.id, { before: [...shown.keys()].at(-1), limit: ACTIVITY_PER_PAGE })));
+
+  list?.addEventListener('click', async (ev) => {
+    const button = ev.target.closest('[data-restore]');
+    if (!button) return;
+    const { type, item: { id, version } } = shown.get(button.closest('[data-op]').dataset.op);
+    const kind = type.startsWith('expense') ? 'Expense' : 'Repayment';
+    const restored = await sendFromRow(group, button, () =>
+      undoOnce.send({ action: `restore${kind}`, id, version }, (opId) => api[`restore${kind}`](group.id, id, opId, version)));
+    if (restored) showNotice(`已復原 ${kind === 'Expense' ? expenseLabel(restored) : repaymentLabel(restored)}`);
+  });
+}
+
+function activityRow(a, time, group, balances) {
+  const { text, subject, details = [] } = activityText(a, group);
+  // 費用和還款看那筆帳記下的時間，和「費用」「結算」裡同一筆的顏色才會一樣；成員、匯率這些看操作的時間
+  const settled = isSettled(a.item.receivedAt ?? a.item.createdAt ?? a.at, balances);
+  return `
+    <li class="${settled ? 'is-settled' : ''}" data-op="${a.opId}">
+      ${avatar(a.byDisplayName ?? '?')}
+      <div>
+        <div><strong>${esc(a.byDisplayName ?? '不確定是誰')}</strong> ${esc(text)}</div>
+        ${subject ? `<div>${esc(subject)}</div>` : ''}
+        ${details.map((d) => `<div class="muted small">${esc(d)}</div>`).join('')}
+        <span class="field-error" role="alert"></span>
+      </div>
+      <span class="muted small">${time}</span>
+      ${a.canRestore ? `<button type="button" class="icon-btn tip-end" data-restore data-tip="復原" aria-label="復原 ${esc(subject)}">${icon('undo')}</button>` : ''}
+    </li>`;
+}
+
+const ACTIVITY_VERBS = { create: '新增了', update: '修改了', delete: '刪除了', restore: '復原了' };
+
+/** text：接在操作人名字後面的一句話；subject：是哪一筆，另起一行，操作人和付款人的名字才不會連在一起；details：下面的小字 */
+function activityText({ type, item, before }, group) {
+  const [what, action] = type.split('.');
+  switch (what) {
+    case 'expense':
+      return {
+        text: `${ACTIVITY_VERBS[action]}一筆費用`, subject: expenseLabel(item),
+        details: before ? expenseChanges(before, item, group) : [`${memberName(group, item.payerId)} 付款，${splitNames(item)} 分攤`],
+      };
+    case 'repayment':
+      return { text: `${ACTIVITY_VERBS[action]}一筆還款`, subject: repaymentLabel(item), details: before ? repaymentChanges(before, item) : [] };
+    case 'rate':
+      return action === 'clear'
+        ? { text: `把${currencyName(item.currency)}改回市場匯率`, details: ['已經記的費用不變'] }
+        : { text: `把${currencyName(item.currency)}匯率訂為 ${rateText(item.rate)}`, details: item.recalculated ? [`${item.recalculated} 筆費用重新換算`] : [] };
+    case 'member':
+      return { text: {
+        add: `新增了成員 ${item.displayName}`, join: '加入了群組', leave: '離開了群組', remove: `把 ${item.displayName} 移出群組`,
+        rejoin: `讓 ${item.displayName} 重新加入`, release: `解除了 ${item.displayName} 的身分`,
+      }[action] ?? type };
+    case 'group': return { text: '建立了群組' };
+    default: return { text: type };   // 後端比這個頁面新
+  }
+}
+
+const memberName = (group, id) => group.members.find((m) => m.id === id)?.displayName ?? '?';
+const splitNames = (e) => e.splits.map((s) => s.displayName).join('、');
+
+function expenseChanges(before, after, group) {
+  const time = (e) => toLocalTime(e.occurredAt, e.occurredTz).replaceAll('-', '/').replace('T', ' ');
+  const rate = (e) => e.foreign ? rateText(e.foreign.rate) : '（沒有）';
+  return listChanges([
+    ['說明', before.description ?? '（沒有）', after.description ?? '（沒有）'],
+    ['金額', paidText(before), paidText(after)],
+    ['匯率', rate(before), rate(after)],
+    ['付款人', memberName(group, before.payerId), memberName(group, after.payerId)],
+    ['分攤', splitNames(before), splitNames(after)],
+    ['時間', time(before), time(after)],
+    ['收據照片', before.receiptId ? '有' : '沒有', after.receiptId ? '有' : '沒有'],
+  ]);
+}
+
+function repaymentChanges(before, after) {
+  return listChanges([
+    ['付款人', before.fromDisplayName, after.fromDisplayName],
+    ['收款人', before.toDisplayName, after.toDisplayName],
+    ['金額', money(before.amount, before.currency), money(after.amount, after.currency)],
+  ]);
+}
+
+const listChanges = (fields) => fields.filter(([, from, to]) => from !== to).map(([name, from, to]) => `${name}：${from} → ${to}`);
+
 // ---------- 修改、刪除、復原 ----------
 // kind：'Expense' 或 'Repayment'，對應 api 的 deleteExpense / deleteRepayment…
 
@@ -913,24 +1046,31 @@ function offerUndo(group, kind, text, items, after) {
   }, () => refreshGroup(group));
 }
 
-async function remove(group, kind, item, label, button) {
+/** 按列表裡某一列的按鈕（刪除、復原）。成功回傳改完的那一筆；失敗時訊息寫在那一列，回傳 null */
+async function sendFromRow(group, button, send) {
   const error = $('.field-error', button.closest('li'));
   error.textContent = '';
   button.disabled = true;
-  let deleted;
   try {
-    deleted = await deleteOnce.send({ kind, id: item.id, version: item.version }, (opId) => api[`delete${kind}`](group.id, item.id, opId, item.version));
+    const result = await send();
+    refreshGroup(group);
+    return result;
   } catch (err) {
     if (!(err instanceof api.ApiError)) throw err;
     button.disabled = false;
-    error.textContent = err.status === 0 || err.status >= 500 ? '沒有收到確認，請再按一次刪除' : err.message;
+    error.textContent = err.status === 0 || err.status >= 500 ? `沒有收到確認，請再按一次${button.dataset.tip}` : err.message;
     if (err.status === 409) {
       showNotice(err.message);
       refreshGroup(group);
     }
-    return;
+    return null;
   }
-  refreshGroup(group);
+}
+
+async function remove(group, kind, item, label, button) {
+  const deleted = await sendFromRow(group, button, () =>
+    deleteOnce.send({ kind, id: item.id, version: item.version }, (opId) => api[`delete${kind}`](group.id, item.id, opId, item.version)));
+  if (!deleted) return;
   const { id, version } = deleted;
   showUndo(`已刪除 ${label}`,
     () => undoOnce.send({ action: `restore${kind}`, id, version }, (opId) => api[`restore${kind}`](group.id, id, opId, version)),
