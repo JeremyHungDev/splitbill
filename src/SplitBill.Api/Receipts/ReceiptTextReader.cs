@@ -20,8 +20,9 @@ public sealed class OllamaOptions
 }
 
 /// <summary>一張發票（或收據、車票…）上印的文字（模型讀到的、檢查過格式的值）。讀不到或格式不對的欄位是 null。</summary>
-/// <param name="IssuedAt">開立時間（當地時間，沒有時區），例如 2026-11-01T10:38:51；車票是乘車時間</param>
+/// <param name="IssuedAt">開立時間（當地時間，沒有時區），例如 2026-11-01T10:38:51；車票是乘車時間；活動門票是購票時間，票上沒印就是 null</param>
 /// <param name="Currency">金額的幣別（ISO 4217），看不出來時為 null</param>
+/// <param name="EventAt">活動門票（演唱會、展覽…）的活動時間；其他憑證是 null</param>
 public sealed record ReceiptText(
     string? StoreName,
     string? InvoiceNumber,
@@ -30,7 +31,8 @@ public sealed record ReceiptText(
     decimal? TotalAmount,
     string? SellerBan,
     string? Currency,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    DateTime? EventAt = null)
 {
     /// <summary>至少讀到店名、發票號碼、總計或時間其中一個（模型偶爾會回一筆全空的）</summary>
     public bool HasContent => StoreName is not null || InvoiceNumber is not null || TotalAmount is not null || IssuedAt is not null;
@@ -62,10 +64,12 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
         "順序是照片上由上到下、同一列由左到右；同一張不要重複。\n" +
         "只讀照片上實際印出來的文字，不要猜，讀不到的欄位填 null。每一筆的欄位：\n" +
         "storeName：店名或營業人名稱（電子發票通常在「電子發票證明聯」上面一行）。" +
-        "車票填票種和起訖站，例如「特急券 東京→京都」；門票填活動或場館名稱。\n" +
+        "車票填票種和起訖站，例如「特急券 東京→京都」；活動門票（演唱會、展覽、比賽等）填活動名稱，不是售票網站。\n" +
         "invoiceNumber：台灣電子發票的發票號碼，兩個英文字母加 8 位數字，不含減號；其他憑證填 null。\n" +
         "issuedAt：開立或消費的日期時間，格式 YYYY-MM-DD HH:mm:ss（民國年要換成西元年）。" +
-        "車票填乘車日期和出發時間，年份看票上印的發售日期。\n" +
+        "車票填乘車日期和出發時間，年份看票上印的發售日期。" +
+        "活動門票只填票上印的購票或發售日期，沒有印就填 null，不要填活動日期。\n" +
+        "eventAt：活動門票的活動（演出、入場）日期時間，格式同上；不是活動門票填 null。\n" +
         "randomCode：台灣電子發票的隨機碼，4 位數字；其他憑證填 null。\n" +
         "totalAmount：總計金額（數字）。千分位可能是逗號、點或空格，都要去掉：" +
         "1,234.56、1.234,56、1 234,56 都是 1234.56；125.000 是 125000。金額被遮住（例如 ¥***）填 null。\n" +
@@ -88,12 +92,13 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
                         storeName = new { type = new[] { "string", "null" } },
                         invoiceNumber = new { type = new[] { "string", "null" } },
                         issuedAt = new { type = new[] { "string", "null" } },
+                        eventAt = new { type = new[] { "string", "null" } },
                         randomCode = new { type = new[] { "string", "null" } },
                         totalAmount = new { type = new[] { "number", "null" } },
                         sellerBan = new { type = new[] { "string", "null" } },
                         currency = new { type = new[] { "string", "null" } },
                     },
-                    required = new[] { "storeName", "invoiceNumber", "issuedAt", "randomCode", "totalAmount", "sellerBan", "currency" },
+                    required = new[] { "storeName", "invoiceNumber", "issuedAt", "eventAt", "randomCode", "totalAmount", "sellerBan", "currency" },
                 },
             },
         },
@@ -195,15 +200,19 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
         decimal? total = raw.TotalAmount is >= 0 and < 100_000_000 ? decimal.Round((decimal)raw.TotalAmount, 6) : null;   // 先去掉浮點數的零頭
         total = total is { } t && decimal.Round(t, decimals) == t ? Foreign.Trim(t) : null;
 
-        DateTime? issuedAt = null;
-        if (raw.IssuedAt is { } s && DateTime.TryParseExact(s.Trim().Replace('/', '-'),
-                ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"],
-                CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-            && parsed.Year is >= 2000 and <= 2100)
-            issuedAt = parsed;
+        var issuedAt = ParseTime(raw.IssuedAt);
+        var eventAt = invoice is null ? ParseTime(raw.EventAt) : null;
+        // 票上沒印購票日期時，模型常把活動日期也填進來；購票一定在活動之前，同一天或更晚的都不採用
+        if (eventAt is not null && issuedAt?.Date >= eventAt.Value.Date) issuedAt = null;
 
-        return new ReceiptText(store, invoice, issuedAt, random, total, ban, currency, warnings);
+        return new ReceiptText(store, invoice, issuedAt, random, total, ban, currency, warnings, eventAt);
     }
+
+    private static DateTime? ParseTime(string? value) =>
+        value is not null && DateTime.TryParseExact(value.Trim().Replace('/', '-'),
+            ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"],
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+        && parsed.Year is >= 2000 and <= 2100 ? parsed : null;
 
     /// <summary>
     /// 統一編號檢查碼：8 位數字乘上權數 1,2,1,2,1,2,4,1，各乘積的十位數加個位數再加總，能被 5 整除才有效
@@ -241,4 +250,4 @@ public sealed partial class ReceiptTextReader(HttpClient http, IOptions<OllamaOp
 public sealed record RawReceiptTextRead(IReadOnlyList<RawReceiptText>? Invoices);
 
 public sealed record RawReceiptText(
-    string? StoreName, string? InvoiceNumber, string? IssuedAt, string? RandomCode, double? TotalAmount, string? SellerBan, string? Currency);
+    string? StoreName, string? InvoiceNumber, string? IssuedAt, string? RandomCode, double? TotalAmount, string? SellerBan, string? Currency, string? EventAt = null);

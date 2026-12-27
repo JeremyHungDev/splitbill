@@ -8,6 +8,7 @@ namespace SplitBill.Api.Receipts;
 /// <param name="IssuedOn">開立日期</param>
 /// <param name="IssuedAt">開立時間（當地時間）；只有日期、沒讀到時分秒時為 null</param>
 /// <param name="Currency">金額的幣別：台灣電子發票（有 QR Code 或發票號碼）一定是 TWD，其他看照片文字；看不出來時為 null</param>
+/// <param name="EventOn">活動門票的活動日期（不是消費日期，記在說明裡）；其他憑證是 null</param>
 /// <param name="Source">qr、text、qr+text 或 none</param>
 public sealed record ReceiptSummary(
     string? InvoiceNumber,
@@ -18,7 +19,8 @@ public sealed record ReceiptSummary(
     DateTime? IssuedAt,
     string? Currency,
     string Source,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    DateOnly? EventOn = null)
 {
     public static ReceiptSummary Build(EInvoice? qr, ReceiptText? text)
     {
@@ -60,7 +62,8 @@ public sealed record ReceiptSummary(
             issuedAt,
             qr is not null || text?.InvoiceNumber is not null ? "TWD" : text?.Currency,
             source,
-            warnings);
+            warnings,
+            qr is null && text?.EventAt is { } e ? DateOnly.FromDateTime(e) : null);
     }
 }
 

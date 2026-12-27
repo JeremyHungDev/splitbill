@@ -137,6 +137,31 @@ public class ReceiptTextTests
     }
 
     [Theory]
+    [InlineData("2026-11-06 19:30:00", null)]                       // 沒印購票日期，模型填了活動日期
+    [InlineData("2026-12-01", null)]                                // 比活動還晚，不可能是購票日期
+    [InlineData("2026-09-01 12:00:00", "2026-09-01T12:00:00")]
+    [InlineData(null, null)]
+    public void Event_ticket_date_is_not_the_purchase_date(string? issuedAt, string? expected)
+    {
+        var summary = ReceiptSummary.Build(null, ReceiptTextReader.Normalize(
+            new RawReceiptText("某某演唱會", null, issuedAt, null, 1950, null, "TWD", "2026-11-06 19:30:00")));
+
+        Assert.Equal(new DateOnly(2026, 11, 6), summary.EventOn);
+        Assert.Equal(expected is null ? null : DateTime.Parse(expected), summary.IssuedAt);
+        Assert.Equal(expected is null ? null : DateOnly.FromDateTime(DateTime.Parse(expected)), summary.IssuedOn);
+    }
+
+    [Fact]
+    public void Taiwan_invoice_never_has_an_event_date()
+    {
+        var text = ReceiptTextReader.Normalize(
+            new RawReceiptText("便利商店", "XY87654321", "2026-11-01 10:38:51", null, 250, null, "TWD", "2026-11-01 10:38:51"));
+
+        Assert.Null(text.EventAt);
+        Assert.NotNull(text.IssuedAt);
+    }
+
+    [Theory]
     [InlineData(12.5, "USD", null, "12.5")]
     [InlineData(1234.56, "EUR", null, "1234.56")]
     [InlineData(12.5, null, null, "12.5")]              // 看不出幣別：照票面，由使用者選

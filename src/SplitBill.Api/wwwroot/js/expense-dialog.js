@@ -255,10 +255,18 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     autofilled[name] = input.value;   // 存瀏覽器正規化後的值（datetime-local 可能把 :00 秒省略）
   }
 
+  /** 說明：店名；活動門票再加上活動日期，因為費用的日期是購票那天 */
+  function describe({ merchantName, eventOn }) {
+    if (!eventOn) return merchantName;
+    const [, month, day] = eventOn.split('-').map(Number);
+    const event = `${month}/${day} 活動`;
+    return merchantName ? `${merchantName}（${event}）` : event;
+  }
+
   function fillFromInvoice(force) {
     const index = currentIndex();
     const s = index >= 0 ? receipt.invoices[index].summary : null;
-    autofill('description', s?.merchantName, force);
+    autofill('description', s && describe(s), force);
     const hint = $('[data-time-hint]', form);
     if (s?.issuedAt) {
       autofill('occurredAt', s.issuedAt.slice(0, 19), force);
@@ -266,6 +274,9 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     } else if (s?.issuedOn) {
       autofill('occurredAt', `${s.issuedOn}T12:00:00`, force);
       hint.textContent = receiptView.reading ? '先帶入發票日期，時間讀好後會更新' : '收據上沒讀到時間，先填 12:00，請自己調整';
+    } else if (s?.eventOn) {
+      autofill('occurredAt', toLocalTime(new Date().toISOString(), timeZone()), force);
+      hint.textContent = '票上沒有購票日期，先用今天，請確認';
     } else {
       autofill('occurredAt', null, force);
       hint.textContent = TIME_HINT;
@@ -441,7 +452,8 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     // 日期和時間各自不換行；畫面太窄時時間整段換到下一行（不會從日期的「-」中間斷開）
     const facts = [
       ['發票號碼', s.invoiceNumber],
-      ['開立時間', s.issuedAt ? s.issuedAt.slice(0, 19).split('T') : s.issuedOn],
+      ['活動日期', s.eventOn],
+      [s.eventOn ? '購票日期' : '開立時間', s.issuedAt ? s.issuedAt.slice(0, 19).split('T') : s.issuedOn],
       ['賣方統編', s.sellerBan],
       ['總計', s.totalAmount != null ? money(s.totalAmount, currencyOf(invoices[index])) : null],
     ].filter(([, value]) => value);
@@ -467,7 +479,7 @@ export function openExpenseDialog(group, onRecorded, { existing, onStale, inboxI
     for (const w of s.warnings) line(w, 'warn');
     if (doneKeys.has(invoiceKey)) line('這張已經記過了；再儲存會多記一筆', 'warn');
 
-    const filled = [s.totalAmount != null && amountFits && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn) && '時間'].filter(Boolean);
+    const filled = [s.totalAmount != null && amountFits && '金額', s.merchantName && '店名', (s.issuedAt || s.issuedOn || s.eventOn) && '時間'].filter(Boolean);
     if (filled.length) line(`已帶入${filled.join('、')}，可以再修改`, 'muted');
   }
 
