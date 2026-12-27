@@ -72,6 +72,14 @@ Accept: application/json
 GET {{host}}/groups/{{createGroup.response.body.$.id}}/expenses?limit=20
 Accept: application/json
 
+### 只看某個月（或某一天：on=2026-12-25）
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/expenses?on=2026-12
+Accept: application/json
+
+### 哪幾天有費用
+GET {{host}}/groups/{{createGroup.response.body.$.id}}/expenses/dates
+Accept: application/json
+
 ### ===== 費用（M1 part 2）=====
 # 以下都用上面 createGroup 建出的群組；members[0..2] = 小明、小華、阿美
 # 每次執行都會產生新的 opId（{{$guid}}），重送 / 衝突兩支會沿用 createExpense 的 opId

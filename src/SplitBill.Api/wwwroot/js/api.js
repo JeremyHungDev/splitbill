@@ -59,9 +59,12 @@ export const leaveGroup = async (groupId, memberId) => (await request(`/groups/$
 
 export const rejoinGroup = async (groupId, memberId) => (await request(`/groups/${groupId}/members/${memberId}/rejoin`, { method: 'POST' })).body;
 
-/** 費用列表，新到舊。下一頁：before 帶上一頁最後一筆的 id */
-export const listExpenses = (groupId, { before, limit = 50 } = {}) =>
-  get(`/groups/${groupId}/expenses?${new URLSearchParams({ limit, ...(before ? { before } : {}) })}`);
+/** 費用列表，新到舊。下一頁：before 帶上一頁最後一筆的 id。on：只要某個月（2026-12）或某一天（2026-12-25） */
+export const listExpenses = (groupId, { before, on, limit = 50 } = {}) =>
+  get(`/groups/${groupId}/expenses?${new URLSearchParams({ limit, ...(before ? { before } : {}), ...(on ? { on } : {}) })}`);
+
+/** 有費用的日期，新到舊：[{ date: '2026-12-25', count }] */
+export const listExpenseDates = (groupId) => get(`/groups/${groupId}/expenses/dates`);
 
 /** 回傳 { expense, replayed }；replayed = 這個 opId 之前就記過了，這是第一次的結果 */
 export async function createExpense(groupId, expense) {

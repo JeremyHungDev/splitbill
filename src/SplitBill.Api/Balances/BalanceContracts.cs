@@ -18,6 +18,10 @@ public record SettlementResponse(
 /// <param name="MinRate">已經記的費用裡最低的匯率；沒有費用時為 null</param>
 public record CurrencyUsageResponse(string Currency, int ExpenseCount, decimal TotalAmount, decimal? Rate, decimal? MinRate, decimal? MaxRate);
 
+/// <param name="SettledThrough">
+/// 最近一次大家都結清的時間；這之前（含）記的費用和還款都已經結清。null = 還沒有結清過。
+/// 用現在的內容重算：結清後又改了或刪了以前的紀錄，讓餘額不再是 0，就不算結清
+/// </param>
 public record GroupBalanceResponse(
     Guid GroupId,
     string Currency,
@@ -25,4 +29,5 @@ public record GroupBalanceResponse(
     long TotalAmount,
     IReadOnlyList<MemberBalanceResponse> Members,
     IReadOnlyList<SettlementResponse> Settlements,
-    IReadOnlyList<CurrencyUsageResponse> OtherCurrencies);
+    IReadOnlyList<CurrencyUsageResponse> OtherCurrencies,
+    DateTimeOffset? SettledThrough);

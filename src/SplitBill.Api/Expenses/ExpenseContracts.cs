@@ -27,6 +27,9 @@ public record UpdateExpenseRequest(
     string? Description = null,
     ForeignRequest? Foreign = null);
 
+/// <summary>哪一天有幾筆費用（消費發生地的日期）</summary>
+public record ExpenseDateResponse(DateOnly Date, int Count);
+
 public record ExpenseSplitResponse(Guid MemberId, string DisplayName, long Share);
 
 /// <param name="Amount">結算幣別的整數；用其他幣別付的就是換算後的金額</param>

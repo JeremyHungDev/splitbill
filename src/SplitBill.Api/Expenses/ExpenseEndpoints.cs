@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Dapper;
@@ -28,6 +29,9 @@ public static class ExpenseEndpoints
         app.MapGet("/groups/{groupId:guid}/expenses", ListExpenses)
             .WithTags("Expenses")
             .WithName("ListExpenses");
+        app.MapGet("/groups/{groupId:guid}/expenses/dates", ListExpenseDates)
+            .WithTags("Expenses")
+            .WithName("ListExpenseDates");
         return app;
     }
 
@@ -244,9 +248,12 @@ public static class ExpenseEndpoints
     /// 群組的費用，依消費時間新到舊（同時間依 id），不含已刪除的。limit：1–200，預設 50。
     /// 下一頁：before 帶這一頁最後一筆的 id；回來的筆數少於 limit 就是最後一頁。
     /// 用「從哪一筆之後」而不是第幾頁：翻頁途中有人新增費用，也不會重複或漏掉。
+    /// on：只要某個月（2026-12）或某一天（2026-12-25）的，依消費發生地的日期。
     /// </summary>
-    private static async Task<IResult> ListExpenses(Guid groupId, Guid? before, int? limit, NpgsqlDataSource db)
+    private static async Task<IResult> ListExpenses(Guid groupId, Guid? before, int? limit, string? on, NpgsqlDataSource db)
     {
+        if (!string.IsNullOrEmpty(on) && !IsMonthOrDate(on))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["on"] = ["on 須為月份（2026-12）或日期（2026-12-25）"] });
         var take = Math.Clamp(limit ?? 50, 1, 200);
 
         await using var conn = await db.OpenConnectionAsync();
@@ -258,18 +265,45 @@ public static class ExpenseEndpoints
                 "SELECT EXISTS (SELECT 1 FROM expenses WHERE id = @before AND group_id = @groupId)", new { before, groupId }, tx))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["before"] = ["這個群組沒有這筆費用"] });
 
+        var ids = string.IsNullOrEmpty(on) ? null
+            : (await LocalDates(conn, tx, groupId)).Where(e => $"{e.Date:yyyy-MM-dd}".StartsWith(on, StringComparison.Ordinal)).Select(e => e.Id).ToArray();
+
         var rows = (await conn.QueryAsync<ExpenseRow>(
             $"""
             {ExpenseRow.Select}
             WHERE e.group_id = @groupId AND e.deleted_at IS NULL
+              AND (@ids::uuid[] IS NULL OR e.id = ANY(@ids))
               AND (@before::uuid IS NULL
                    OR (e.occurred_at, e.id) < (SELECT b.occurred_at, b.id FROM expenses b WHERE b.id = @before))
             ORDER BY e.occurred_at DESC, e.id DESC
             LIMIT @take
             """,
-            new { groupId, before, take }, tx)).ToList();
+            new { groupId, before, take, ids }, tx)).ToList();
         return Results.Ok(await WithSplits(conn, tx, groupId, rows));
     }
+
+    /// <summary>有費用的日期，新到舊（篩選的選單用）。</summary>
+    private static async Task<IResult> ListExpenseDates(Guid groupId, NpgsqlDataSource db)
+    {
+        await using var conn = await db.OpenConnectionAsync();
+        return Results.Ok((await LocalDates(conn, null, groupId))
+            .GroupBy(e => e.Date).OrderByDescending(g => g.Key).Select(g => new ExpenseDateResponse(g.Key, g.Count())));
+    }
+
+    /// <summary>
+    /// 每筆費用在消費發生地的日期。在這裡換算、不用 SQL 的 AT TIME ZONE：
+    /// 時區是用 .NET 檢查的，PostgreSQL 不一定每個都認得，遇到一筆就會整個查詢失敗。
+    /// </summary>
+    private static async Task<List<(Guid Id, DateOnly Date)>> LocalDates(NpgsqlConnection conn, NpgsqlTransaction? tx, Guid groupId) =>
+        (await conn.QueryAsync<(Guid Id, DateTime At, string Tz)>(
+            "SELECT id, occurred_at, occurred_tz FROM expenses WHERE group_id = @groupId AND deleted_at IS NULL", new { groupId }, tx))
+        .Select(e => (e.Id, LocalDate(e.At, e.Tz))).ToList();
+
+    public static DateOnly LocalDate(DateTime utc, string timeZone) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById(timeZone)));
+
+    public static bool IsMonthOrDate(string on) =>
+        DateOnly.TryParseExact(on.Length == 7 ? on + "-01" : on, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
     /// <summary>補上每筆費用的分攤和幣別。</summary>
     internal static async Task<List<ExpenseResponse>> WithSplits(NpgsqlConnection conn, NpgsqlTransaction tx, Guid groupId, List<ExpenseRow> rows)

@@ -12,13 +12,51 @@ import { renderJoin, renderLogin, renderSignedOut, openLoginLinkDialog, inviteUr
 const SIDEBAR_GROUPS = 20;
 const DASHBOARD_GROUPS = 12;
 const EXPENSES_PER_PAGE = 50;
-const REPAYMENTS_SHOWN = 50;
+const REPAYMENTS_SHOWN = 200;
 
 function dateParts(iso, timeZone) {
   const parts = new Intl.DateTimeFormat('zh-TW', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     .formatToParts(new Date(iso));
   const get = (t) => parts.find((p) => p.type === t)?.value;
   return { year: get('year'), month: get('month'), day: get('day'), time: `${get('hour')}:${get('minute')}` };
+}
+
+// 2026-12-25，篩選用
+const dateKey = (p) => `${p.year}-${p.month.padStart(2, '0')}-${p.day.padStart(2, '0')}`;
+
+// 這筆紀錄之後大家結清過了：變灰
+const isSettled = (recordedAt, { settledThrough }) => settledThrough !== null && Date.parse(recordedAt) <= Date.parse(settledThrough);
+
+// ---------- 紀錄的月、日篩選 ----------
+
+// 選了什麼：'' 全部、'2026-12' 某個月、'2026-12-25' 某一天。同一份清單重畫（例如改了一筆）時保留，換到別的清單就重來
+let recordFilter = { list: '', on: '' };
+
+/** 目前的篩選；那一天的紀錄都不在了就退回那個月，再退回全部。dates 新到舊 */
+function currentFilter(list, dates) {
+  if (recordFilter.list !== list) return '';
+  return [recordFilter.on, recordFilter.on.slice(0, 7)].find((on) => dates.some((d) => d.startsWith(on))) ?? '';
+}
+
+/** 只列有紀錄的月份和日期；先選月份才能選日期 */
+function showFilter(box, list, dates, on, onChange) {
+  recordFilter = { list, on };
+  box.hidden = dates.length === 0;
+  const month = on.slice(0, 7);
+  const option = (value, text, selected) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${text}</option>`;
+  const months = [...new Set(dates.map((d) => d.slice(0, 7)))];
+  const days = [...new Set(dates.filter((d) => d.startsWith(month)))];
+  box.innerHTML = `
+    <select aria-label="月份">${option('', '全部月份', month)}${months.map((m) => option(m, `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`, month)).join('')}</select>
+    ${month ? `<select aria-label="日期">${option(month, '全部日期', on)}${days.map((d) => option(d, `${Number(d.slice(8))} 日`, on)).join('')}</select>` : ''}`;
+  for (const select of box.children) {
+    select.addEventListener('change', () => {
+      const label = select.getAttribute('aria-label');
+      showFilter(box, list, dates, select.value, onChange);
+      $(`[aria-label="${label}"]`, box).focus();   // 選單重畫了，鍵盤操作才接得下去
+      onChange(select.value);
+    });
+  }
 }
 
 function balanceLabel(net, currency) {
@@ -246,17 +284,30 @@ async function loadGroupCards(q) {
 // ---------- 群組：費用列表 ----------
 
 async function renderGroup(group, isCurrent) {
-  const [expenses, balances] = await Promise.all([api.listExpenses(group.id, { limit: EXPENSES_PER_PAGE }), api.getBalances(group.id)]);
-  if (!isCurrent()) return;
-  document.title = `${group.name} · SplitBill`;
   const recorded = justRecorded?.groupId === group.id ? justRecorded : null;
   justRecorded = null;
+  const filterKey = `${group.id}/expenses`;
+  // 剛記好的不在篩選範圍裡就取消篩選，不然會看不到它
+  if (recorded && !dateKey(dateParts(recorded.occurredAt, recorded.occurredTz)).startsWith(recordFilter.on)) recordFilter = { list: '', on: '' };
+
+  const wanted = recordFilter.list === filterKey ? recordFilter.on : '';
+  let [expenses, expenseDates, balances] = await Promise.all([
+    api.listExpenses(group.id, { on: wanted, limit: EXPENSES_PER_PAGE }), api.listExpenseDates(group.id), api.getBalances(group.id)]);
+  if (!isCurrent()) return;
+  const dates = expenseDates.map((d) => d.date);
+  let on = currentFilter(filterKey, dates);
+  if (on !== wanted) {
+    expenses = await api.listExpenses(group.id, { on, limit: EXPENSES_PER_PAGE });
+    if (!isCurrent()) return;
+  }
+  document.title = `${group.name} · SplitBill`;
 
   $('#main').innerHTML = `
     ${groupHead(group, 'expenses')}
     ${recorded && !expenses.some((e) => e.id === recorded.id)
       ? `<p class="list-note status-ok">已${recorded.version > 1 ? '修改' : '記錄'} ${esc(recorded.description ?? '')} ${paidText(recorded)}。消費日期比較早，排在列表後面。</p>` : ''}
-    ${expenses.length === 0 ? `
+    <div class="record-filter" hidden></div>
+    ${dates.length === 0 ? `
       <div class="empty">
         <h2>還沒有任何費用</h2>
         <p class="muted">按 <span class="ico-inline" role="img" aria-label="加號">${icon('plus')}</span> 記下第一筆，可以直接拍收據。</p>
@@ -303,13 +354,37 @@ async function renderGroup(group, isCurrent) {
         list.insertAdjacentHTML('beforeend', `<h3 class="month">${month}</h3><ul class="expenses"></ul>`);
         lastMonth = month;
       }
-      list.lastElementChild.insertAdjacentHTML('beforeend', expenseRow(e, p, group, e.id === recorded?.id));
+      list.lastElementChild.insertAdjacentHTML('beforeend', expenseRow(e, p, group, { highlight: e.id === recorded?.id, settled: isSettled(e.receivedAt, balances) }));
       lastId = e.id;
       shown.set(e.id, e);
     }
     more.hidden = page.length < EXPENSES_PER_PAGE;
   };
   append(expenses);
+
+  let listRequest = 0;
+  showFilter($('.record-filter'), filterKey, dates, on, async (value) => {
+    const current = ++listRequest;
+    const error = $('.field-error', more);
+    error.textContent = '';
+    let page;
+    try {
+      page = await api.listExpenses(group.id, { on: value, limit: EXPENSES_PER_PAGE });
+    } catch (err) {
+      if (!(err instanceof api.ApiError)) throw err;
+      if (current !== listRequest) return;
+      more.hidden = false;
+      error.textContent = `載入失敗：${err.message}`;
+      return;
+    }
+    if (current !== listRequest || !isCurrent()) return;   // 等的時候又換了篩選，或離開了
+    on = value;
+    list.replaceChildren();
+    shown.clear();
+    lastMonth = undefined;
+    append(page);
+  });
+
   list.addEventListener('click', (ev) => {
     const button = ev.target.closest('[data-edit], [data-delete]');
     if (!button) return;
@@ -323,8 +398,10 @@ async function renderGroup(group, isCurrent) {
     const error = $('.field-error', more);
     button.disabled = true;
     error.textContent = '';
+    const current = listRequest;
     try {
-      append(await api.listExpenses(group.id, { before: lastId, limit: EXPENSES_PER_PAGE }));
+      const page = await api.listExpenses(group.id, { before: lastId, on, limit: EXPENSES_PER_PAGE });
+      if (current === listRequest) append(page);   // 等的時候換了篩選，這一頁就不要了
     } catch (err) {
       if (!(err instanceof api.ApiError)) throw err;
       error.textContent = `載入失敗：${err.message}`;
@@ -358,13 +435,13 @@ function groupHead(group, tab) {
   `;
 }
 
-function expenseRow(e, p, group, highlight) {
+function expenseRow(e, p, group, { highlight, settled }) {
   const payer = group.members.find((m) => m.id === e.payerId).displayName;
   const n = e.splits.length;
   const base = Math.floor(e.amount / n);
   const hasRemainder = e.amount % n !== 0;
   return `
-    <li class="${highlight ? 'flash' : ''}" data-expense="${e.id}">
+    <li class="${highlight ? 'flash' : ''} ${settled ? 'is-settled' : ''}" data-expense="${e.id}">
       <details>
         <summary>
           <span class="date"><span>${p.month}月</span><strong>${p.day}</strong></span>
@@ -385,6 +462,7 @@ function expenseRow(e, p, group, highlight) {
           </ul>
           <p class="muted small">
             ${p.year}/${p.month}/${p.day} ${p.time}（${esc(tzName(e.occurredTz))}）
+            ${settled ? '· 已結清' : ''}
             ${e.foreign ? `· 匯率 ${rateText(e.foreign.rate)}` : ''}
             ${e.receiptId ? `· <a href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo>收據照片</a>` : ''}
           </p>
@@ -441,12 +519,13 @@ async function renderSettle(group, isCurrent) {
           </li>`).join('')}
       </ul>`}
     <h3 class="month month-actions">還款紀錄${activeMembers(group).length > 1 ? `<button class="icon-btn icon-btn-sm tip-end" data-repay data-tip="記錄其他還款" aria-label="記錄其他還款">${icon('plus')}</button>` : ''}</h3>
+    <div class="record-filter" hidden></div>
     ${repayments.length === 0 ? '<p class="muted small list-note repay-empty">還沒有還款紀錄。</p>' : `
       <ul class="repayments">
         ${repayments.map((r) => {
           const p = dateParts(r.createdAt);
           return `
-            <li data-repayment="${r.id}">
+            <li class="${isSettled(r.createdAt, balances) ? 'is-settled' : ''}" data-repayment="${r.id}" data-date="${dateKey(p)}">
               <span class="muted small">${p.year}/${p.month}/${p.day}</span>
               <span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span>
               <span class="amount">${money(r.amount, c)}</span>
@@ -482,8 +561,17 @@ async function renderSettle(group, isCurrent) {
       <p class="muted small">還款記錯了，可以在「還款紀錄」修改或刪除。</p>
     </section>
   `;
+  // 還款全部都在畫面上了，篩選只要藏起來
+  const rows = [...document.querySelectorAll('[data-repayment]')];
+  const repayDates = rows.map((row) => row.dataset.date);
+  const filterRows = (on) => rows.forEach((row) => (row.hidden = !row.dataset.date.startsWith(on)));
+  const repayOn = currentFilter(`${group.id}/repayments`, repayDates);
+  showFilter($('.record-filter'), `${group.id}/repayments`, repayDates, repayOn, filterRows);
+  filterRows(repayOn);
+
   for (const button of document.querySelectorAll('[data-repay]')) {
     button.addEventListener('click', () => openRepayDialog(group, balances.settlements[button.dataset.repay], (r) => {
+      recordFilter = { list: '', on: '' };   // 剛記的要看得到
       refreshGroup(group);
       offerUndo(group, 'Repayment', `已記錄 ${repaymentLabel(r)}`, [r]);
     }));

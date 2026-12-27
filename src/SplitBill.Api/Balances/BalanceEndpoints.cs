@@ -51,6 +51,35 @@ public static class BalanceEndpoints
             ),
             totals AS (
                 SELECT COUNT(*)::int AS expense_count, COALESCE(SUM(amount), 0)::bigint AS total_amount FROM live
+            ),
+            -- 最近一次結清：照記錄的順序累加每個人的淨額，找「還有人不是 0」變成「全部是 0」的時間點。
+            -- 一直都是 0 的（例如只有自己分攤的費用）不算，沒有人欠錢就沒有結清這回事
+            changes AS (
+                SELECT payer_id AS member_id, received_at AS at, amount AS delta
+                FROM expenses WHERE group_id = @groupId AND deleted_at IS NULL
+                UNION ALL
+                SELECT s.member_id, e.received_at, -s.share
+                FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+                WHERE e.group_id = @groupId AND e.deleted_at IS NULL
+                UNION ALL
+                SELECT from_member_id, created_at, amount FROM repayments WHERE group_id = @groupId AND deleted_at IS NULL
+                UNION ALL
+                SELECT to_member_id, created_at, -amount FROM repayments WHERE group_id = @groupId AND deleted_at IS NULL
+            ),
+            nets AS (
+                SELECT member_id, at, (SUM(SUM(delta)) OVER (PARTITION BY member_id ORDER BY at) <> 0)::int AS unsettled
+                FROM changes GROUP BY member_id, at
+            ),
+            flips AS (
+                SELECT at, unsettled - COALESCE(LAG(unsettled) OVER (PARTITION BY member_id ORDER BY at), 0) AS flip FROM nets
+            ),
+            unsettled_counts AS (
+                SELECT at, SUM(SUM(flip)) OVER (ORDER BY at) AS n FROM flips GROUP BY at
+            ),
+            settled AS (
+                SELECT MAX(at) AS settled_through
+                FROM (SELECT at, n, LAG(n) OVER (ORDER BY at) AS before FROM unsettled_counts) u
+                WHERE n = 0 AND before > 0
             )
             SELECT m.id                          AS MemberId,
                    m.display_name                AS DisplayName,
@@ -60,9 +89,11 @@ public static class BalanceEndpoints
                    COALESCE(rp.repaid, 0)::bigint   AS Repaid,
                    COALESCE(rc.received, 0)::bigint AS Received,
                    t.expense_count               AS ExpenseCount,
-                   t.total_amount                AS TotalAmount
+                   t.total_amount                AS TotalAmount,
+                   st.settled_through            AS SettledThrough
             FROM group_members m
             CROSS JOIN totals t
+            CROSS JOIN settled st
             LEFT JOIN paid p ON p.member_id = m.id
             LEFT JOIN owed o ON o.member_id = m.id
             LEFT JOIN repaid rp ON rp.member_id = m.id
@@ -109,12 +140,13 @@ public static class BalanceEndpoints
             rows.FirstOrDefault()?.TotalAmount ?? 0,
             members,
             settlements,
-            otherCurrencies));
+            otherCurrencies,
+            rows.FirstOrDefault()?.SettledThrough is { } at ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)) : null));
 
         static decimal? Trim(decimal? value) => value is { } v ? Foreign.Trim(v) : null;
     }
 
     private sealed record CurrencyRow(string Currency, int ExpenseCount, decimal TotalAmount, decimal? Rate, decimal? MinRate, decimal? MaxRate);
 
-    private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, long Repaid, long Received, int ExpenseCount, long TotalAmount);
+    private sealed record BalanceRow(Guid MemberId, string DisplayName, DateTime? LeftAt, long Paid, long Owed, long Repaid, long Received, int ExpenseCount, long TotalAmount, DateTime? SettledThrough);
 }

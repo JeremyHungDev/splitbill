@@ -8,8 +8,8 @@
 - API：`POST /groups`（`members` 第一位是建立者本人）、`GET /groups`（自己的群組，列表 / 搜尋）、`GET /groups/{id}`、`POST /groups/{id}/delete`（`confirm` 要是「刪除群組」；只有架站的人可以，也就是用 `login-link` 指令登入的人。只做標記，救回來的方法在 `014_delete_group.sql`）
 - API：`GET /groups/{id}/invite`、`POST /groups/{id}/invite/reset`、`GET /invites/{token}`、`POST /invites/{token}/accept`、`POST /groups/{id}/members/{mid}/release`、`GET /me`、`POST /me/login-links`、`POST /login`
 - API：`POST /groups/{id}/members`（新增成員）、`POST …/members/{mid}/leave`（離開，淨額為 0 才可以，否則 409）、`POST …/members/{mid}/rejoin`（重新加入）
-- API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）、`GET /groups/{id}/expenses`（費用列表，新到舊；`limit` 預設 50，下一頁用 `before` 帶上一頁最後一筆的 id）
-- API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 還款 / 淨額，加上結算清單；淨額總和必為 0）
+- API：`POST /groups/{id}/expenses`（平均分攤；用 `opId` 做冪等，同 opId 同內容回第一次結果，不同內容回 409）、`GET /groups/{id}/expenses`（費用列表，新到舊；`limit` 預設 50，下一頁用 `before` 帶上一頁最後一筆的 id；`on=2026-12` 或 `on=2026-12-25` 只看那個月、那一天）、`GET /groups/{id}/expenses/dates`（哪幾天有費用）
+- API：`GET /groups/{id}/balances`（每人付出 / 應分攤 / 還款 / 淨額，加上結算清單；淨額總和必為 0。`settledThrough` 是最近一次大家都結清的時間，之前的紀錄在畫面上變灰）
 - API：`GET /groups/{id}/rates/{幣別}?date=`（換成結算幣別的匯率：群組有訂就用群組的，否則是那天的市場匯率，查不到回 503）、`PUT /groups/{id}/rates/{幣別}`（訂群組的匯率，這個幣別的費用全部重算；`rate: null` 改回市場匯率，已經記的不變）
 - API：`POST /groups/{id}/repayments`（記錄還款，和費用一樣用 `opId` 做冪等；只影響淨額，不算進總支出）、`GET /groups/{id}/repayments`（新到舊）
 - API：`PUT /groups/{id}/expenses/{eid}`（整筆換掉，沒帶的選填欄位會清空）、`POST …/expenses/{eid}/delete`、`POST …/expenses/{eid}/restore`；`repayments` 也有同樣三個。要帶 `opId` 和目前看到的 `version`：別人先改過了回 409，不會互相覆蓋。刪除只是標記，資料和操作紀錄（`ops`）都還在。會動到已離開成員的淨額時也回 409
