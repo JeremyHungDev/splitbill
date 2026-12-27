@@ -549,7 +549,6 @@ function formHtml(group, existing) {
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
         <span class="muted small" data-op-info></span>
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" formnovalidate data-tip="取消" aria-label="取消">${icon('x')}</button>
         <button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-submit data-icon="check" data-tip="儲存" aria-label="儲存">${icon('check')}</button>
       </footer>
     </form>`;

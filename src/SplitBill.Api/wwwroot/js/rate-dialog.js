@@ -20,7 +20,6 @@ export function openRateDialog(group, usage, onSaved) {
       <p class="muted small">${usage.expenseCount ? `${usage.expenseCount} 筆${name}費用會全部用這個匯率重算，自己填過匯率的也會換掉。` : ''}之後新增的也預設用它。</p>
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" formnovalidate data-tip="取消" aria-label="取消">${icon('x')}</button>
         <button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="儲存" aria-label="儲存">${icon('check')}</button>
       </footer>
     </form>`, async (form) => {

@@ -157,7 +157,6 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .btn-orange { background: var(--orange); color: var(--on-accent); }
 .btn-danger { background: var(--red); color: var(--on-accent); }
 .btn-secondary { background: var(--brand-soft); color: var(--brand-dark); box-shadow: none; }
-.btn-ghost { background: var(--card); color: var(--ink); border-color: var(--line); box-shadow: none; }
 .btn-sm { padding: 4px 10px; font-size: .85rem; }
 .btn-block { width: 100%; margin-top: 12px; }
 .link-btn { background: none; border: 0; padding: 0; font: inherit; font-size: .85rem; color: var(--brand-dark); cursor: pointer; font-weight: 600; letter-spacing: 0; }
@@ -328,6 +327,8 @@ dialog details summary { cursor: pointer; }
 
 /* 每一筆的修改、刪除 */
 .row-actions { display: flex; align-items: center; gap: 4px; }
+.row-actions.is-locked :is([data-edit], [data-delete]) { display: none; }
+.repayments .row-actions { min-width: 60px; justify-content: flex-end; }   /* 鎖住時少一個按鈕，金額還是要對齊 */
 .exp-detail .row-actions { margin: 6px 0 0 -7px; }
 
 .load-more { padding: 16px 20px; text-align: center; }

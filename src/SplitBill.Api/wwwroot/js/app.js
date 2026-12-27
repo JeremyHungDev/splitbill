@@ -28,6 +28,32 @@ const dateKey = (p) => `${p.year}-${p.month.padStart(2, '0')}-${p.day.padStart(2
 // 這筆紀錄之後大家結清過了：變灰
 const isSettled = (recordedAt, { settledThrough }) => settledThrough !== null && Date.parse(recordedAt) <= Date.parse(settledThrough);
 
+// 已結清的先鎖住，免得誤按讓帳又不平；按鎖頭才出現修改和刪除，重畫後會再鎖上
+const unlockButton = (label, className) =>
+  `<button type="button" class="icon-btn ${className}" data-unlock data-tip="已結清，按一下才能修改" aria-label="已結清，解鎖 ${esc(label)}">${icon('lock')}</button>`;
+
+document.addEventListener('click', (ev) => {
+  const lock = ev.target.closest('[data-unlock]');
+  if (!lock) return;
+  const actions = lock.closest('.row-actions');
+  lock.remove();
+  actions.classList.remove('is-locked');
+  $('[data-edit]', actions).focus();   // 鎖頭不見了，鍵盤操作才接得下去
+});
+
+// 連點只算第一下：解鎖後垃圾桶就在鎖頭的位置，刪掉一筆後下一筆會移上來，第二下會按到別的按鈕
+const ROW_ACTIONS = '[data-unlock], [data-edit], [data-delete], [data-restore], [data-confirm-delete]';
+const DOUBLE_CLICK_MS = 500;
+let lastRowAction = -Infinity;
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest(ROW_ACTIONS)) return;
+  const tooFast = ev.timeStamp - lastRowAction < DOUBLE_CLICK_MS;
+  lastRowAction = ev.timeStamp;
+  if (!tooFast) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
+
 // ---------- 紀錄的月、日篩選 ----------
 
 // 選了什麼：'' 全部、'2026-12' 某個月、'2026-12-25' 某一天。同一份清單重畫（例如改了一筆）時保留，換到別的清單就重來
@@ -393,6 +419,7 @@ async function renderGroup(group, isCurrent) {
     if (!button) return;
     const expense = shown.get(button.closest('[data-expense]').dataset.expense);
     if (button.matches('[data-edit]')) editExpense(group, expense);
+    else if (isSettled(expense.receivedAt, balances)) confirmRemove(group, 'Expense', expense, expenseLabel(expense), button, '刪除後要重新結算。');
     else remove(group, 'Expense', expense, expenseLabel(expense), button);
   });
 
@@ -476,7 +503,8 @@ function expenseRow(e, p, group, { highlight, settled }) {
             ${e.foreign ? `· 匯率 ${rateText(e.foreign.rate)}` : ''}
             ${e.receiptId ? `· <a href="/groups/${group.id}/receipts/${e.receiptId}/photo" data-photo>收據照片</a>` : ''}
           </p>
-          <div class="row-actions">
+          <div class="row-actions ${settled ? 'is-locked' : ''}">
+            ${settled ? unlockButton(expenseLabel(e), 'tip-start') : ''}
             <button type="button" class="icon-btn" data-edit data-tip="修改" aria-label="修改 ${esc(expenseLabel(e))}">${icon('pencil')}</button>
             <button type="button" class="icon-btn" data-delete data-tip="刪除" aria-label="刪除 ${esc(expenseLabel(e))}">${icon('trash')}</button>
             <span class="field-error" role="alert"></span>
@@ -534,12 +562,14 @@ async function renderSettle(group, isCurrent) {
       <ul class="repayments">
         ${repayments.map((r) => {
           const p = dateParts(r.createdAt);
+          const settled = isSettled(r.createdAt, balances);
           return `
-            <li class="${isSettled(r.createdAt, balances) ? 'is-settled' : ''}" data-repayment="${r.id}" data-date="${dateKey(p)}">
+            <li class="${settled ? 'is-settled' : ''}" data-repayment="${r.id}" data-date="${dateKey(p)}">
               <span class="muted small">${p.year}/${p.month}/${p.day}</span>
               <span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span>
               <span class="amount">${money(r.amount, c)}</span>
-              <span class="row-actions">
+              <span class="row-actions ${settled ? 'is-locked' : ''}">
+                ${settled ? unlockButton(repaymentLabel(r), 'icon-btn-sm tip-end') : ''}
                 <button type="button" class="icon-btn icon-btn-sm tip-end" data-edit data-tip="修改" aria-label="修改 ${esc(repaymentLabel(r))}">${icon('pencil')}</button>
                 <button type="button" class="icon-btn icon-btn-sm tip-end" data-delete data-tip="刪除" aria-label="刪除 ${esc(repaymentLabel(r))}">${icon('trash')}</button>
               </span>
@@ -568,7 +598,7 @@ async function renderSettle(group, isCurrent) {
       <h3>怎麼算的？</h3>
       <p class="muted small">每人淨額 = 付出 − 應分攤 + 還給別人的 − 收到的還款。欠最多的人先付給被欠最多的人，一方歸零就換下一位。</p>
       <p class="muted small">全群組淨額加總一定是 0；不是 0 代表資料有問題，後端會直接報錯。</p>
-      <p class="muted small">還款記錯了，可以在「還款紀錄」修改或刪除。</p>
+      <p class="muted small">還款記錯了，可以在「還款紀錄」修改或刪除；已結清的要先按鎖頭。</p>
     </section>
   `;
   // 還款全部都在畫面上了，篩選只要藏起來
@@ -602,7 +632,7 @@ async function renderSettle(group, isCurrent) {
     if (!button) return;
     const repayment = repayments.find((r) => r.id === button.closest('[data-repayment]').dataset.repayment);
     if (button.matches('[data-edit]')) editRepayment(group, repayment);
-    else remove(group, 'Repayment', repayment, repaymentLabel(repayment), button);
+    else confirmRemove(group, 'Repayment', repayment, repaymentLabel(repayment), button, '刪除後會變回未還款。');
   });
 }
 
@@ -762,7 +792,6 @@ function confirmRelease(group, member) {
       <p class="muted small">在重新選好之前，對方原本的裝置會看不到這個群組。</p>
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" data-tip="取消" aria-label="取消">${icon('x')}</button>
         <button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="確定解除" aria-label="確定解除">${icon('user-x')}</button>
       </footer>
     </form>`,
@@ -786,7 +815,6 @@ function confirmDeleteGroup(group, { expenseCount, settlements }) {
       </label>
       <p class="field-error" data-error="_form" role="alert"></p>
       <footer class="dialog-foot">
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" formnovalidate data-tip="取消" aria-label="取消">${icon('x')}</button>
         <button type="submit" class="btn btn-danger btn-icon tip-up tip-end" data-tip="確定刪除" aria-label="確定刪除">${icon('trash')}</button>
       </footer>
     </form>`,
@@ -814,10 +842,7 @@ function confirmLeave(group, member, currency) {
         ? `<p>${effect}</p>`
         : `<p>${esc(member.displayName)} 還${balanceLabel(member.net, currency)}，結清後才能離開。<a href="#/groups/${group.id}/settle">到結算頁記錄還款</a></p>`}
       <p class="field-error" data-error="_form" role="alert"></p>
-      <footer class="dialog-foot">
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" data-tip="取消" aria-label="取消">${icon('x')}</button>
-        ${settled ? `<button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="確定離開" aria-label="確定離開">${icon('user-minus')}</button>` : ''}
-      </footer>
+      ${settled ? `<footer class="dialog-foot"><button type="submit" class="btn btn-orange btn-icon tip-up tip-end" data-tip="確定離開" aria-label="確定離開">${icon('user-minus')}</button></footer>` : ''}
     </form>`,
     async () => {
       await api.leaveGroup(group.id, member.memberId);
@@ -860,7 +885,6 @@ async function openNewGroup() {
       </fieldset>
       <p class="field-error" data-error="_form"></p>
       <footer class="dialog-foot">
-        <button type="submit" value="cancel" class="btn btn-ghost btn-icon tip-up" formnovalidate data-tip="取消" aria-label="取消">${icon('x')}</button>
         <button type="submit" class="btn btn-primary btn-icon tip-up tip-end" data-tip="建立" aria-label="建立">${icon('check')}</button>
       </footer>
     </form>`,
@@ -1075,6 +1099,21 @@ async function remove(group, kind, item, label, button) {
   showUndo(`已刪除 ${label}`,
     () => undoOnce.send({ action: `restore${kind}`, id, version }, (opId) => api[`restore${kind}`](group.id, id, opId, version)),
     () => refreshGroup(group));
+}
+
+/** 還款和已結清的費用：刪掉會讓人重新變成有欠款，先確認。送出和錯誤訊息都在原本那一列 */
+function confirmRemove(group, kind, item, label, button, warning) {
+  openDialog(`
+    <form method="dialog" class="form">
+      <header class="dialog-head"><h2>刪除${kind === 'Expense' ? '費用' : '還款'}</h2><button type="submit" value="cancel" class="icon-btn tip-end" data-tip="關閉" aria-label="關閉">${icon('x')}</button></header>
+      <p><strong>${esc(label)}</strong></p>
+      <p class="warn-text">${warning}</p>
+      <p class="muted small">可到「操作紀錄」復原。</p>
+      <footer class="dialog-foot">
+        <button type="submit" class="btn btn-danger btn-icon tip-up tip-end" data-confirm-delete data-tip="確定刪除" aria-label="確定刪除">${icon('trash')}</button>
+      </footer>
+    </form>`,
+    () => { remove(group, kind, item, label, button); });
 }
 
 function editExpense(group, before) {
