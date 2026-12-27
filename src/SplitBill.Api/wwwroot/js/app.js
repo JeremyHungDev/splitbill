@@ -301,7 +301,7 @@ async function loadGroupCards(q) {
             <div class="avatars">${b.members.filter((m) => !m.leftAt).map((m) => avatar(m.displayName, 'sm')).join('')}</div>
             <div class="group-card-foot">
               <span>總支出 <strong>${money(b.totalAmount, b.currency)}</strong></span>
-              ${b.settlements.length ? `<span class="neg">${b.settlements.length} 筆待結算</span>` : '<span class="pos">已結清</span>'}
+              ${b.settlements.length ? `<span class="neg">待結算</span>` : '<span class="pos">已結清</span>'}
             </div>
           </a>
         </li>`).join('')}
@@ -449,6 +449,9 @@ function bindLoadMore(more, load) {
   });
 }
 
+// 一行放不下時，整個名字換到下一行，不從中間斷開
+const who = (name) => `<span class="who">${esc(name)}</span>`;
+
 function groupHead(group, tab) {
   return `
     <div class="page-head">
@@ -456,7 +459,7 @@ function groupHead(group, tab) {
         <span class="group-icon" aria-hidden="true">${esc([...group.name][0])}</span>
         <div>
           <h1>${esc(group.name)}</h1>
-          <div class="muted small">${activeMembers(group).map((m) => esc(m.displayName)).join('、')}</div>
+          <div class="muted small">${activeMembers(group).map((m) => who(m.displayName)).join('、')}</div>
         </div>
       </div>
       <div class="actions">
@@ -566,7 +569,7 @@ async function renderSettle(group, isCurrent) {
           return `
             <li class="${settled ? 'is-settled' : ''}" data-repayment="${r.id}" data-date="${dateKey(p)}">
               <span class="muted small">${p.year}/${p.month}/${p.day}</span>
-              <span>${esc(r.fromDisplayName)} 付給 ${esc(r.toDisplayName)}</span>
+              <span>${who(r.fromDisplayName)} 付給 ${who(r.toDisplayName)}</span>
               <span class="amount">${money(r.amount, c)}</span>
               <span class="row-actions ${settled ? 'is-locked' : ''}">
                 ${settled ? unlockButton(repaymentLabel(r), 'icon-btn-sm tip-end') : ''}
@@ -584,10 +587,10 @@ async function renderSettle(group, isCurrent) {
       <tbody>
         ${balances.members.map((m) => `
           <tr>
-            <td><span class="cell-name">${avatar(m.displayName, 'sm')}${esc(m.displayName)}${m.leftAt ? '<span class="muted small">已離開</span>' : ''}</span></td>
-            <td>${money(m.paid, c)}</td>
-            <td>${money(m.owed, c)}</td>
-            <td>${repaidLabel(m, c)}</td>
+            <td><span class="cell-name">${avatar(m.displayName, 'sm')}<span>${esc(m.displayName)}</span>${m.leftAt ? '<span class="muted small">已離開</span>' : ''}</span></td>
+            <td data-label="付出">${money(m.paid, c)}</td>
+            <td data-label="應分攤">${money(m.owed, c)}</td>
+            <td data-label="還款">${repaidLabel(m, c)}</td>
             <td>${balanceLabel(m.net, c)}</td>
           </tr>`).join('')}
       </tbody>
