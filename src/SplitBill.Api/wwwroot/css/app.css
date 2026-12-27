@@ -172,6 +172,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .ico { width: 20px; height: 20px; flex: none; }
 .btn-icon { padding: 0; width: 40px; height: 40px; gap: 0; }
 .btn-add .ico { width: 26px; height: 26px; }
+.btn-settled { width: 44px; height: 44px; }
+.btn-settled .ico { width: 28px; height: 28px; }
+.lead .ico-inline .ico { width: 1.6em; height: 1.6em; vertical-align: -.45em; color: var(--brand-dark); }   /* 和按鈕同一個顏色，才認得出來 */
 .ico-inline .ico { width: 1.2em; height: 1.2em; vertical-align: -.25em; color: var(--orange); }
 .btn-icon.btn-sm { width: 32px; height: 32px; }
 .btn-icon.btn-sm .ico, .icon-btn-sm .ico { width: 17px; height: 17px; }

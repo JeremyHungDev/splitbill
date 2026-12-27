@@ -358,7 +358,6 @@ async function renderGroup(group, isCurrent) {
             </div>
           </li>`).join('')}
       </ul>
-      <div class="panel-actions"><a class="btn btn-secondary btn-icon tip-end" href="#/groups/${group.id}/settle" data-tip="查看結算方式" aria-label="查看結算方式">${icon('settle')}</a></div>
     </section>
     <section class="panel">
       <h3>統計</h3>
@@ -533,7 +532,7 @@ async function renderSettle(group, isCurrent) {
     ${groupHead(group, 'settle')}
     ${balances.settlements.length === 0 ? `
       <div class="empty"><h2>大家都結清了</h2><p class="muted">沒有需要轉帳的款項。</p></div>` : `
-      <p class="muted lead">照下面的轉帳付清，所有人的餘額就會歸零。付了錢之後，按鈔票圖示記錄還款。</p>
+      <p class="muted lead">照下面轉帳就能結清，付完按 <span class="ico-inline" role="img" aria-label="已付款">${icon('settled')}</span>。</p>
       <ul class="settlements">
         ${balances.settlements.map((s, i) => `
           <li>
@@ -544,7 +543,7 @@ async function renderSettle(group, isCurrent) {
               <span class="sr-only">付給</span>
             </span>
             <span class="party">${avatar(s.toDisplayName)}<span>${esc(s.toDisplayName)}</span></span>
-            <button class="btn btn-secondary btn-icon tip-end" data-repay="${i}" data-tip="記錄還款" aria-label="記錄還款：${esc(s.fromDisplayName)} 付給 ${esc(s.toDisplayName)}">${icon('banknote')}</button>
+            <button class="btn btn-secondary btn-icon btn-settled tip-end" data-repay="${i}" data-tip="已付款" aria-label="已付款：${esc(s.fromDisplayName)} 付給 ${esc(s.toDisplayName)}">${icon('settled')}</button>
           </li>`).join('')}
       </ul>`}
     ${balances.otherCurrencies.length === 0 ? '' : `
