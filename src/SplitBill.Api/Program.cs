@@ -22,6 +22,9 @@ builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
 builder.Services.Configure<OllamaOptions>(builder.Configuration.GetSection("Ollama"));
 builder.Services.AddHttpClient<ReceiptTextReader>(client => client.Timeout = Timeout.InfiniteTimeSpan);   // 逾時由 ReceiptTextReader 自己控制
 
+// 每天清掉沒有連到任何費用的收據照片
+builder.Services.AddHostedService<ReceiptCleanup>();
+
 // 市場匯率：新增外幣費用時自動帶入
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpClient<MarketRates>();

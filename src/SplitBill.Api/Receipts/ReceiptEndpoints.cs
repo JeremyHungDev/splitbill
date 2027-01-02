@@ -33,7 +33,7 @@ public static class ReceiptEndpoints
     }
 
     /// <summary>上傳收據照片（multipart/form-data，欄位名稱 photo）。同一張照片重傳回 200 和既有的那筆。</summary>
-    private static async Task<IResult> UploadReceipt(Guid groupId, IFormFile? photo, NpgsqlDataSource db)
+    public static async Task<IResult> UploadReceipt(Guid groupId, IFormFile? photo, NpgsqlDataSource db)
     {
         if (photo is null || photo.Length == 0)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["photo"] = ["請上傳照片（欄位名稱 photo）"] });
@@ -61,6 +61,9 @@ public static class ReceiptEndpoints
         var existing = await LoadStored(conn, groupId, sha256: sha256);
         if (existing is not null)
         {
+            // 又要用了：重新算 7 天，記到一半才不會被 ReceiptCleanup 清掉
+            await conn.ExecuteAsync("UPDATE receipts SET uploaded_at = now() WHERE id = @Id", new { existing.Id });
+
             // 同一張照片再傳一次：讀碼器或解析器改進後，重傳就能拿到新結果。
             // 一律重讀照片（一秒左右；重傳不常發生）：存下來的 QR 都配好對，也可能漏了照片裡的另一張發票。
             // 新讀的比較少時（讀碼偶爾有差）保留存下來的。
