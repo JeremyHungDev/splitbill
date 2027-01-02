@@ -532,7 +532,7 @@ async function renderSettle(group, isCurrent) {
     ${groupHead(group, 'settle')}
     ${balances.settlements.length === 0 ? `
       <div class="empty"><h2>大家都結清了</h2><p class="muted">沒有需要轉帳的款項。</p></div>` : `
-      <p class="muted lead">照下面轉帳就能結清，付完按 <span class="ico-inline" role="img" aria-label="已付款">${icon('settled')}</span>。</p>
+      <p class="muted lead">轉帳後，按 <span class="ico-inline" role="img" aria-label="已付款">${icon('settled')}</span> 記錄還款</p>
       <ul class="settlements">
         ${balances.settlements.map((s, i) => `
           <li>
